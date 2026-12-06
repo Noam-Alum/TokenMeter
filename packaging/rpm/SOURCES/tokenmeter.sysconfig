@@ -1,0 +1,5 @@
+# Environment for tokenmeter.service, installed as /etc/sysconfig/tokenmeter.
+# Restart the service after changing it: systemctl restart tokenmeter
+
+# Log level: error (only errors), warn, info (default) or debug (everything).
+TOKENMETER_LOG_LEVEL=info

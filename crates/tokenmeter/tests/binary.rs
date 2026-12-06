@@ -1,0 +1,249 @@
+//! The `tokenmeter` executable: config handling and startup.
+
+use std::fs;
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use tempfile::TempDir;
+
+const BIN: &str = env!("CARGO_BIN_EXE_tokenmeter");
+/// Exit status for invalid configuration (matches the systemd unit's
+/// `RestartPreventExitStatus=2`).
+const EXIT_CONFIG: i32 = 2;
+const LOG_ENV: &str = "TOKENMETER_LOG_LEVEL";
+
+/// Writes a valid config listening on `port`, with a one-group policy.
+fn write_config(dir: &Path, port: u16) -> PathBuf {
+    let groups = dir.join("groups/cp");
+    fs::create_dir_all(&groups).expect("create groups");
+    fs::write(
+        groups.join("config.yaml"),
+        "priority: 5\npromised_tps: 30\n",
+    )
+    .expect("write");
+    fs::write(groups.join("alon.yaml"), "name: ns1234354\npriority: 2\n").expect("write");
+
+    let config = dir.join("config.toml");
+    fs::write(
+        &config,
+        format!(
+            r#"[server]
+listen = "127.0.0.1:{port}"
+
+[ldap]
+host = "dc.example.test"
+password = "ldap-secret-value"
+
+[vllm]
+host = "http://vllm.example.test:8000"
+token = "vllm-secret-value"
+
+[probe]
+prompt = "Count from one to ten."
+max_tokens = 100
+measure_secs = 1000
+
+[groups]
+path = "groups"
+"#
+        ),
+    )
+    .expect("write config");
+    config
+}
+
+/// Runs to completion with the given extra arguments.
+fn run(config: &Path, args: &[&str]) -> Output {
+    Command::new(BIN)
+        .env_remove(LOG_ENV)
+        .arg("--config")
+        .arg(config)
+        .args(args)
+        .output()
+        .expect("run tokenmeter")
+}
+
+#[test]
+fn missing_config_exits_with_config_status() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let missing = dir.path().join("nope.toml");
+    let output = run(&missing, &[]);
+    assert_eq!(output.status.code(), Some(EXIT_CONFIG), "{output:?}");
+    let logs = String::from_utf8_lossy(&output.stdout);
+    assert!(logs.contains(&missing.display().to_string()), "{logs}");
+}
+
+#[test]
+fn invalid_policy_exits_with_config_status() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = write_config(dir.path(), 1);
+    let bad = dir.path().join("groups/cp/alon.yaml");
+    fs::write(&bad, "name: ns1234354\npriority: high\n").expect("write");
+    let output = run(&config, &[]);
+    assert_eq!(output.status.code(), Some(EXIT_CONFIG), "{output:?}");
+    let logs = String::from_utf8_lossy(&output.stdout);
+    assert!(logs.contains(&bad.display().to_string()), "{logs}");
+}
+
+#[test]
+fn logs_never_contain_secrets() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = write_config(dir.path(), 1);
+    // Make startup fail after the settings were parsed.
+    fs::remove_file(dir.path().join("groups/cp/alon.yaml")).expect("remove");
+    let output = run(&config, &["--log-level", "debug"]);
+    let logs = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!logs.contains("ldap-secret-value"), "{logs}");
+    assert!(!logs.contains("vllm-secret-value"), "{logs}");
+}
+
+/// A running service. Killed on drop even if an assertion fails.
+struct Running {
+    child: Child,
+    port: u16,
+    _dir: TempDir,
+}
+
+impl Running {
+    /// Starts the service with a valid config and waits until it listens.
+    fn start(args: &[&str], envs: &[(&str, &str)]) -> Self {
+        // Reserve a free port, release it, and hand it to the service.
+        let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .and_then(|l| l.local_addr())
+            .expect("free port")
+            .port();
+        let dir = tempfile::tempdir().expect("temp dir");
+        let config = write_config(dir.path(), port);
+        let child = Command::new(BIN)
+            .env_remove(LOG_ENV)
+            .envs(envs.iter().copied())
+            .arg("-c")
+            .arg(&config)
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn tokenmeter");
+        let running = Self {
+            child,
+            port,
+            _dir: dir,
+        };
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err() {
+            assert!(Instant::now() < deadline, "service did not start listening");
+            thread::sleep(Duration::from_millis(50));
+        }
+        running
+    }
+
+    /// Sends one request and returns the raw HTTP response.
+    fn request(&self) -> String {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).expect("connect");
+        stream
+            .write_all(
+                b"POST /v1/chat/completions HTTP/1.1\r\nHost: t\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+            )
+            .expect("write");
+        let mut response = String::new();
+        stream.read_to_string(&mut response).expect("read");
+        response
+    }
+
+    /// Stops the service and returns everything it wrote.
+    fn stop(mut self) -> String {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let mut logs = String::new();
+        if let Some(mut stdout) = self.child.stdout.take() {
+            stdout.read_to_string(&mut logs).expect("read stdout");
+        }
+        if let Some(mut stderr) = self.child.stderr.take() {
+            stderr.read_to_string(&mut logs).expect("read stderr");
+        }
+        logs
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+const STARTUP_INFO: &str = "configuration loaded";
+const PER_REQUEST_DEBUG: &str = "request from known client";
+
+/// Starts the service, sends two requests from the same client, stops it.
+fn logs_for(args: &[&str], envs: &[(&str, &str)]) -> String {
+    let service = Running::start(args, envs);
+    for _ in 0..2 {
+        let response = service.request();
+        assert!(response.starts_with("HTTP/1.1 503"), "{response}");
+    }
+    service.stop()
+}
+
+#[test]
+fn default_level_is_info() {
+    let logs = logs_for(&[], &[]);
+    assert!(logs.contains(STARTUP_INFO), "{logs}");
+    assert!(logs.contains("recorded new client"), "{logs}");
+    assert!(!logs.contains(PER_REQUEST_DEBUG), "{logs}");
+}
+
+#[test]
+fn debug_level_logs_everything() {
+    let logs = logs_for(&["--log-level", "debug"], &[]);
+    assert!(logs.contains(STARTUP_INFO), "{logs}");
+    assert!(logs.contains(PER_REQUEST_DEBUG), "{logs}");
+}
+
+#[test]
+fn error_level_logs_only_errors() {
+    let logs = logs_for(&["--log-level", "error"], &[]);
+    assert!(
+        logs.is_empty(),
+        "nothing failed, so nothing is logged: {logs}"
+    );
+}
+
+#[test]
+fn error_level_still_reports_config_errors() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let missing = dir.path().join("nope.toml");
+    let output = run(&missing, &["--log-level", "error"]);
+    assert_eq!(output.status.code(), Some(EXIT_CONFIG), "{output:?}");
+    let logs = String::from_utf8_lossy(&output.stdout);
+    assert!(logs.contains("ERROR"), "{logs}");
+    assert!(logs.contains(&missing.display().to_string()), "{logs}");
+}
+
+#[test]
+fn environment_variable_sets_level() {
+    let logs = logs_for(&[], &[(LOG_ENV, "error")]);
+    assert!(logs.is_empty(), "{logs}");
+}
+
+#[test]
+fn flag_overrides_environment_variable() {
+    let logs = logs_for(&["--log-level", "debug"], &[(LOG_ENV, "error")]);
+    assert!(logs.contains(PER_REQUEST_DEBUG), "{logs}");
+}
+
+#[test]
+fn piped_output_has_no_colour_codes() {
+    let logs = logs_for(&["--log-level", "debug"], &[]);
+    assert!(!logs.is_empty());
+    assert!(!logs.contains('\x1b'), "{logs:?}");
+}

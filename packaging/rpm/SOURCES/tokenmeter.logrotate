@@ -1,0 +1,13 @@
+# Installed as /etc/logrotate.d/tokenmeter.
+# systemd appends the service's output to the log file, so copytruncate
+# rotates it without restarting or signalling TokenMeter.
+/var/log/tokenmeter/*.log {
+    daily
+    rotate 14
+    maxsize 100M
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+}
