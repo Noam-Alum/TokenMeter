@@ -1,6 +1,6 @@
 # Installed as /etc/logrotate.d/tokenmeter.
-# systemd appends the service's output to the log file, so copytruncate
-# rotates it without restarting or signalling TokenMeter.
+# rsyslog writes the file (/etc/rsyslog.d/tokenmeter.conf); after rotation it
+# is told to reopen it, so no lines are lost.
 /var/log/tokenmeter/*.log {
     daily
     rotate 14
@@ -9,5 +9,8 @@
     notifempty
     compress
     delaycompress
-    copytruncate
+    sharedscripts
+    postrotate
+        /usr/bin/systemctl kill -s HUP rsyslog.service >/dev/null 2>&1 || true
+    endscript
 }

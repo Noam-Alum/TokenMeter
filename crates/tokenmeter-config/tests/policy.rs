@@ -37,7 +37,11 @@ fn load_err(files: &[(&str, &str)]) -> (TempDir, PolicyError) {
 
 fn assert_parse_error(err: &PolicyError, expected: &Path) {
     match err {
-        PolicyError::Parse { path, .. } => assert_eq!(path, expected),
+        PolicyError::Parse { path, .. } => {
+            assert_eq!(path, expected);
+            // One line, so syslog files stay readable.
+            assert!(!err.to_string().contains('\n'), "{err}");
+        }
         other => panic!(
             "expected Parse error for {}, got {other:?}",
             expected.display()

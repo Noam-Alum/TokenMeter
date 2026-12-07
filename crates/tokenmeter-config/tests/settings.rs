@@ -33,6 +33,7 @@ fn assert_rejected(from: &str, to: &str, mentions: &str) {
             let message = err.to_string();
             assert!(message.contains(&path.display().to_string()), "{message}");
             assert!(message.contains(mentions), "{message}");
+            assert!(!message.contains('\n'), "must be one line: {message:?}");
         }
         other => panic!("expected Parse error for {to:?}, got {other:?}"),
     }
@@ -153,4 +154,16 @@ fn rejects_missing_file() {
         matches!(&err, SettingsError::Io { path, .. } if *path == missing),
         "{err:?}"
     );
+}
+
+#[test]
+fn syntax_error_is_one_line_with_position() {
+    let (_dir, path, result) = load_modified("[groups]", "garbage\n[groups]");
+    let message = result.expect_err("rejected").to_string();
+    assert!(!message.contains('\n'), "{message:?}");
+    assert!(
+        message.starts_with(&format!("invalid {}: line ", path.display())),
+        "{message}"
+    );
+    assert!(message.contains("key with no value"), "{message}");
 }

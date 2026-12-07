@@ -19,8 +19,9 @@ use tokio::net::TcpListener;
 use crate::ClientRegistry;
 
 /// Body returned while forwarding is not implemented, in the OpenAI error
-/// shape agents already understand.
-const NOT_FORWARDING_BODY: &str = r#"{"error":{"message":"TokenMeter recorded this request but is not forwarding to vLLM yet","type":"service_unavailable","code":503}}"#;
+/// shape agents already understand. Users see this text in their agent, and
+/// TokenMeter is meant to be invisible, so it names no internal component.
+const UNAVAILABLE_BODY: &str = r#"{"error":{"message":"The model is temporarily unavailable. Please try again later.","type":"service_unavailable","code":503}}"#;
 
 /// Builds the gateway router. Every method and path is handled.
 pub fn router(clients: Arc<ClientRegistry>) -> Router {
@@ -49,14 +50,14 @@ async fn record_request(
 ) -> Response {
     let ip = peer.ip();
     if clients.record(ip) {
-        tracing::info!(%ip, "recorded new client for identity resolution");
+        tracing::info!(%ip, "recorded new client {ip} for identity resolution");
     } else {
-        tracing::debug!(%ip, "request from known client");
+        tracing::debug!(%ip, "request from known client {ip}");
     }
     (
         StatusCode::SERVICE_UNAVAILABLE,
         [(header::CONTENT_TYPE, "application/json")],
-        NOT_FORWARDING_BODY,
+        UNAVAILABLE_BODY,
     )
         .into_response()
 }

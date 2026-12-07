@@ -99,13 +99,46 @@ pub enum SettingsError {
 
     /// The file is malformed, has a missing, unknown or mistyped field, or
     /// a value out of range.
-    #[error("invalid {}: {source}", path.display())]
+    ///
+    /// Displays on one line (`invalid <path>: line L, column C: <reason>`)
+    /// so it stays readable in syslog files, which escape newlines.
+    #[error("invalid {}: {}", path.display(), at(position.as_ref(), message))]
     Parse {
         /// The config file.
         path: PathBuf,
-        /// The parse error, including the field and position.
-        source: toml::de::Error,
+        /// Where in the file the problem starts, if known.
+        position: Option<TextPosition>,
+        /// What is wrong, naming the field where it applies.
+        message: String,
     },
+}
+
+/// A 1-based line and column in a text file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextPosition {
+    /// Line number, starting at 1.
+    pub line: usize,
+    /// Column number in characters, starting at 1.
+    pub column: usize,
+}
+
+impl TextPosition {
+    /// The position of byte `offset` in `text`.
+    fn of(text: &str, offset: usize) -> Self {
+        let before = text.get(..offset).unwrap_or(text);
+        let line_start = before.rfind('\n').map_or(0, |newline| newline + 1);
+        Self {
+            line: before.matches('\n').count() + 1,
+            column: before[line_start..].chars().count() + 1,
+        }
+    }
+}
+
+fn at(position: Option<&TextPosition>, message: &str) -> String {
+    match position {
+        Some(TextPosition { line, column }) => format!("line {line}, column {column}: {message}"),
+        None => message.to_owned(),
+    }
 }
 
 impl Settings {
@@ -125,9 +158,23 @@ impl Settings {
             path: path.to_owned(),
             source,
         })?;
-        let mut settings: Self = toml::from_str(&text).map_err(|source| SettingsError::Parse {
-            path: path.to_owned(),
-            source,
+        let mut settings: Self = toml::from_str(&text).map_err(|mut err| {
+            let position = err.span().map(|span| TextPosition::of(&text, span.start));
+            // Without the input, the toml crate's Display skips its multi-line
+            // source excerpt and instead names the key ("in `probe.max_tokens`").
+            err.set_input(None);
+            let message = err
+                .to_string()
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            SettingsError::Parse {
+                path: path.to_owned(),
+                position,
+                message,
+            }
         })?;
 
         // The spec does not say what a relative groups path is relative to.
@@ -139,5 +186,24 @@ impl Settings {
             }
         }
         Ok(settings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn positions_are_one_based_lines_and_character_columns() {
+        let text = "a = 1\nbé = x\n";
+        assert_eq!(
+            TextPosition::of(text, 0),
+            TextPosition { line: 1, column: 1 }
+        );
+        // Byte 12 is `x`: after "bé = " (5 characters, 6 bytes) on line 2.
+        assert_eq!(
+            TextPosition::of(text, 12),
+            TextPosition { line: 2, column: 6 }
+        );
     }
 }

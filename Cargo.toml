@@ -14,15 +14,18 @@ repository = "https://github.com/Noam-Alum/TokenMeter"
 [workspace.dependencies]
 axum = "0.8"
 clap = { version = "4", features = ["derive", "env"] }
+notify = "8"
 secrecy = { version = "0.10", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"
 tempfile = "3"
 thiserror = "2"
 tokenmeter-config = { path = "crates/tokenmeter-config" }
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 toml = "1"
 tracing = "0.1"
+tracing-journald = "0.3"
+tracing-log = "0.2"
 tracing-subscriber = "0.3"
 url = { version = "2", features = ["serde"] }
 

@@ -3,16 +3,18 @@
 #
 #   packaging/rpm/build.sh [--allow-dirty] [--srpm-only]
 #
-# Creates SOURCES/tokenmeter-<version>.tar.gz (the source tree) and
-# SOURCES/tokenmeter-<version>-vendor.tar.gz (every crate, from `cargo vendor`),
-# fills the version from crates/tokenmeter/Cargo.toml into the spec's
-# @VERSION@, builds the source RPM, then rebuilds it into the binary RPM.
+# Works in packaging/rpm/build/ (rpmbuild's _topdir, recreated each run, never
+# the source tree): creates tokenmeter-<version>.tar.gz (the source tree) and
+# tokenmeter-<version>-vendor.tar.gz (every crate, from `cargo vendor`), fills
+# the version from crates/tokenmeter/Cargo.toml into the spec's @VERSION@,
+# builds the source RPM, then rebuilds it into the binary RPM.
 # The compile step is offline: every crate comes from the vendor tarball.
+# Results: packaging/rpm/build/SRPMS/ and packaging/rpm/build/RPMS/.
 #
 #   --allow-dirty   package the working tree when it has uncommitted changes
 #                   (default: refuse, and package the committed HEAD)
 #   --srpm-only     stop after the source RPM; build the binary RPM elsewhere,
-#                   for example offline: rpmbuild --rebuild SRPMS/tokenmeter-*.src.rpm
+#                   for example offline: rpmbuild --rebuild tokenmeter-*.src.rpm
 #
 # Needs: git, cargo, tar, gzip; for the RPM also rpm-build,
 # systemd-rpm-macros and rust-toolset (checked before anything is built).
@@ -69,7 +71,12 @@ if ! grep -q '^Version:[[:space:]]*@VERSION@$' "$spec"; then
 fi
 
 name="tokenmeter-$version"
-mkdir -p "$pkg_dir/SOURCES"
+# rpmbuild deletes its sources and spec after --rebuild, so it must never
+# work in packaging/rpm itself.
+top="$pkg_dir/build"
+rm -rf "$top"
+mkdir -p "$top/SOURCES" "$top/SPECS"
+cp "$pkg_dir"/SOURCES/* "$top/SOURCES/"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -87,20 +94,20 @@ else
     echo "working tree has uncommitted changes; commit them or pass --allow-dirty" >&2
     exit 1
 fi
-tar -czf "$pkg_dir/SOURCES/$name.tar.gz" -C "$work" "$name"
+tar -czf "$top/SOURCES/$name.tar.gz" -C "$work" "$name"
 
 # Source1: vendored crates, exactly as pinned by Cargo.lock.
 (cd "$work/$name" && cargo vendor --locked --versioned-dirs vendor >/dev/null)
-tar -czf "$pkg_dir/SOURCES/$name-vendor.tar.gz" -C "$work/$name" vendor
+tar -czf "$top/SOURCES/$name-vendor.tar.gz" -C "$work/$name" vendor
 
-echo "wrote $pkg_dir/SOURCES/$name.tar.gz"
-echo "wrote $pkg_dir/SOURCES/$name-vendor.tar.gz"
+echo "wrote $top/SOURCES/$name.tar.gz"
+echo "wrote $top/SOURCES/$name-vendor.tar.gz"
 
 # The source RPM carries the filled-in spec, so it rebuilds anywhere.
-sed "s/@VERSION@/$version/" "$spec" >"$work/tokenmeter.spec"
-srpm="$(rpmbuild -bs --define "_topdir $pkg_dir" "$work/tokenmeter.spec" |
+sed "s/@VERSION@/$version/" "$spec" >"$top/SPECS/tokenmeter.spec"
+srpm="$(rpmbuild -bs --define "_topdir $top" "$top/SPECS/tokenmeter.spec" |
     sed -n 's/^Wrote: //p')"
 echo "wrote $srpm"
 "$srpm_only" && exit 0
 
-rpmbuild --rebuild --define "_topdir $pkg_dir" "$srpm"
+rpmbuild --rebuild --define "_topdir $top" "$srpm"

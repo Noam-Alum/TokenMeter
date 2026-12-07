@@ -15,6 +15,9 @@ const BIN: &str = env!("CARGO_BIN_EXE_tokenmeter");
 /// `RestartPreventExitStatus=2`).
 const EXIT_CONFIG: i32 = 2;
 const LOG_ENV: &str = "TOKENMETER_LOG_LEVEL";
+/// Set by systemd for journal-connected services; cleared so tests always
+/// see plain-text output, even when the test runner itself runs under systemd.
+const JOURNAL_ENV: &str = "JOURNAL_STREAM";
 
 /// Writes a valid config listening on `port`, with a one-group policy.
 fn write_config(dir: &Path, port: u16) -> PathBuf {
@@ -60,6 +63,7 @@ path = "groups"
 fn run(config: &Path, args: &[&str]) -> Output {
     Command::new(BIN)
         .env_remove(LOG_ENV)
+        .env_remove(JOURNAL_ENV)
         .arg("--config")
         .arg(config)
         .args(args)
@@ -86,7 +90,10 @@ fn invalid_policy_exits_with_config_status() {
     let output = run(&config, &[]);
     assert_eq!(output.status.code(), Some(EXIT_CONFIG), "{output:?}");
     let logs = String::from_utf8_lossy(&output.stdout);
-    assert!(logs.contains(&bad.display().to_string()), "{logs}");
+    // The reason is in the message text itself, not only in a field: rsyslog
+    // and `journalctl -o cat` show only the message.
+    let message = format!("invalid configuration: invalid {}", bad.display());
+    assert!(logs.contains(&message), "{logs}");
 }
 
 #[test]
@@ -109,7 +116,7 @@ fn logs_never_contain_secrets() {
 struct Running {
     child: Child,
     port: u16,
-    _dir: TempDir,
+    dir: TempDir,
 }
 
 impl Running {
@@ -124,6 +131,8 @@ impl Running {
         let config = write_config(dir.path(), port);
         let child = Command::new(BIN)
             .env_remove(LOG_ENV)
+            .env_remove(JOURNAL_ENV)
+            .env_remove(JOURNAL_ENV)
             .envs(envs.iter().copied())
             .arg("-c")
             .arg(&config)
@@ -132,11 +141,7 @@ impl Running {
             .stderr(Stdio::piped())
             .spawn()
             .expect("spawn tokenmeter");
-        let running = Self {
-            child,
-            port,
-            _dir: dir,
-        };
+        let running = Self { child, port, dir };
 
         let deadline = Instant::now() + Duration::from_secs(10);
         while TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err() {
@@ -246,4 +251,84 @@ fn piped_output_has_no_colour_codes() {
     let logs = logs_for(&["--log-level", "debug"], &[]);
     assert!(!logs.is_empty());
     assert!(!logs.contains('\x1b'), "{logs:?}");
+}
+
+#[test]
+fn stale_journal_stream_still_logs_to_stdout() {
+    // An inherited JOURNAL_STREAM that does not name our stderr must not
+    // send logs to the journal (systemd.exec(5)).
+    let logs = logs_for(&[], &[(JOURNAL_ENV, "1:1")]);
+    assert!(logs.contains(STARTUP_INFO), "{logs}");
+}
+
+/// Gives the service time to notice and reload a policy change. Its logs
+/// can only be read after it stops, so the tests wait instead of polling.
+fn settle() {
+    // Quiet period (500 ms) plus reload time, with margin for slow CI.
+    thread::sleep(Duration::from_secs(3));
+}
+
+#[test]
+fn policy_file_change_is_hot_reloaded() {
+    let service = Running::start(&[], &[]);
+    let member = service.dir.path().join("groups/cp/alon.yaml");
+    fs::write(&member, "name: ns1234354\npriority: 9\n").expect("write");
+    settle();
+    // The service keeps answering throughout.
+    assert!(service.request().starts_with("HTTP/1.1 503"));
+    let logs = service.stop();
+    assert!(logs.contains("watching "), "{logs}");
+    assert!(logs.contains("policy reloaded from "), "{logs}");
+}
+
+#[test]
+fn invalid_policy_change_is_rejected_without_stopping() {
+    let service = Running::start(&[], &[]);
+    let member = service.dir.path().join("groups/cp/alon.yaml");
+    fs::write(&member, "name: ns1234354\npriority: high\n").expect("write");
+    settle();
+    assert!(
+        service.request().starts_with("HTTP/1.1 503"),
+        "still serving"
+    );
+    let logs = service.stop();
+    let expected = format!(
+        "policy change rejected, keeping the previous policy: invalid {}",
+        member.display()
+    );
+    assert!(logs.contains(&expected), "{logs}");
+    assert!(!logs.contains("policy reloaded from "), "{logs}");
+}
+
+#[test]
+fn sighup_forces_a_reload() {
+    let service = Running::start(&["--log-level", "debug"], &[]);
+    let status = Command::new("kill")
+        .arg("-HUP")
+        .arg(service.child.id().to_string())
+        .status()
+        .expect("run kill");
+    assert!(status.success());
+    thread::sleep(Duration::from_secs(1));
+    assert!(
+        service.request().starts_with("HTTP/1.1 503"),
+        "survives SIGHUP"
+    );
+    let logs = service.stop();
+    assert!(logs.contains("unchanged after SIGHUP"), "{logs}");
+}
+
+#[test]
+fn library_internals_stay_out_of_info_logs() {
+    // Deleting a watched directory makes the file watcher (on Linux) log an
+    // internal detail at info level; only TokenMeter's own info belongs here.
+    let service = Running::start(&[], &[]);
+    let scratch = service.dir.path().join("groups/scratch");
+    fs::create_dir(&scratch).expect("create");
+    thread::sleep(Duration::from_secs(1));
+    fs::remove_dir(&scratch).expect("remove");
+    settle();
+    let logs = service.stop();
+    assert!(!logs.contains("watch descriptor"), "{logs}");
+    assert!(logs.contains(STARTUP_INFO), "{logs}");
 }

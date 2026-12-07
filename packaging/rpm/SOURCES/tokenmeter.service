@@ -11,12 +11,14 @@ WorkingDirectory=/etc/tokenmeter/
 # TOKENMETER_LOG_LEVEL (error, warn, info, debug) is read from here.
 EnvironmentFile=-/etc/sysconfig/tokenmeter
 ExecStart=/usr/bin/tokenmeter --config /etc/tokenmeter/config.toml
-# Logs go to /var/log/tokenmeter/tokenmeter.log, rotated by
-# /etc/logrotate.d/tokenmeter (copytruncate, so no reload is needed).
-LogsDirectory=tokenmeter
-LogsDirectoryMode=0750
-StandardOutput=append:/var/log/tokenmeter/tokenmeter.log
-StandardError=inherit
+# Policy (/etc/tokenmeter/groups) is reloaded automatically when files
+# change; `systemctl reload tokenmeter` forces a reload. config.toml changes
+# need a restart.
+ExecReload=/bin/kill -HUP $MAINPID
+# Logs go to the journal (journalctl -u tokenmeter), with priorities and
+# fields. rsyslog copies them to /var/log/tokenmeter/tokenmeter.log
+# (/etc/rsyslog.d/tokenmeter.conf), rotated by /etc/logrotate.d/tokenmeter.
+SyslogIdentifier=tokenmeter
 Restart=on-failure
 RestartPreventExitStatus=2
 RestartSec=5s

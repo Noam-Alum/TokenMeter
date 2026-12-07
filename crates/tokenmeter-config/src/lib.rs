@@ -22,5 +22,5 @@ pub use percent::Percent;
 pub use policy::{Group, Member, Policy, PolicyError};
 pub use settings::{
     GroupsSettings, LdapSettings, ProbeSettings, ServerSettings, Settings, SettingsError,
-    VllmSettings,
+    TextPosition, VllmSettings,
 };

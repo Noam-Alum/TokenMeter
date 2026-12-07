@@ -49,7 +49,15 @@ async fn records_source_ip_once_and_answers_503() {
             response.contains("application/json"),
             "{method} {path}: {response}"
         );
-        assert!(response.contains("not forwarding"), "{response}");
+        assert!(
+            response.contains("The model is temporarily unavailable"),
+            "{response}"
+        );
+        // Users see this text; the gateway must stay invisible.
+        let lower = response.to_lowercase();
+        for internal in ["tokenmeter", "vllm"] {
+            assert!(!lower.contains(internal), "leaks {internal:?}: {response}");
+        }
     }
 
     assert_eq!(clients.ips(), [IpAddr::V4(Ipv4Addr::LOCALHOST)]);

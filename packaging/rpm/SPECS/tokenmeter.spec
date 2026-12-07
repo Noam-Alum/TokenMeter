@@ -16,11 +16,14 @@ Source3:        tokenmeter.service
 Source4:        tokenmeter.sysusers
 Source5:        tokenmeter.sysconfig
 Source6:        tokenmeter.logrotate
+Source7:        tokenmeter.rsyslog
 
 # Distro Rust toolchain and the %%cargo_* macros (MSRV 1.85).
 BuildRequires:  rust-toolset >= 1.85
 BuildRequires:  systemd-rpm-macros
 Requires:       logrotate
+# Writes /var/log/tokenmeter/tokenmeter.log from the journal.
+Requires:       rsyslog
 %{?systemd_requires}
 %{?sysusers_requires_compat}
 
@@ -54,6 +57,7 @@ install -D -m 0640 %{SOURCE2} %{buildroot}%{_sysconfdir}/tokenmeter/config.toml
 install -d -m 0750 %{buildroot}%{_sysconfdir}/tokenmeter/groups
 install -D -m 0644 %{SOURCE5} %{buildroot}%{_sysconfdir}/sysconfig/tokenmeter
 install -D -m 0644 %{SOURCE6} %{buildroot}%{_sysconfdir}/logrotate.d/tokenmeter
+install -D -m 0644 %{SOURCE7} %{buildroot}%{_sysconfdir}/rsyslog.d/tokenmeter.conf
 install -d -m 0750 %{buildroot}%{_localstatedir}/log/tokenmeter
 
 %pre
@@ -62,12 +66,18 @@ install -d -m 0750 %{buildroot}%{_localstatedir}/log/tokenmeter
 
 %post
 %systemd_post tokenmeter.service
+# Load /etc/rsyslog.d/tokenmeter.conf.
+/usr/bin/systemctl try-restart rsyslog.service >/dev/null 2>&1 || :
 
 %preun
 %systemd_preun tokenmeter.service
 
 %postun
 %systemd_postun_with_restart tokenmeter.service
+if [ "$1" -eq 0 ]; then
+    # Drop the removed rsyslog rule.
+    /usr/bin/systemctl try-restart rsyslog.service >/dev/null 2>&1 || :
+fi
 
 %files
 %license LICENSE LICENSE.dependencies cargo-vendor.txt
@@ -80,9 +90,12 @@ install -d -m 0750 %{buildroot}%{_localstatedir}/log/tokenmeter
 %config(noreplace) %attr(0640,root,tokenmeter) %{_sysconfdir}/tokenmeter/config.toml
 %config(noreplace) %{_sysconfdir}/sysconfig/tokenmeter
 %config(noreplace) %{_sysconfdir}/logrotate.d/tokenmeter
-%dir %attr(0750,tokenmeter,tokenmeter) %{_localstatedir}/log/tokenmeter
+%config(noreplace) %{_sysconfdir}/rsyslog.d/tokenmeter.conf
+# Written by rsyslog, not by the service.
+%dir %attr(0750,root,root) %{_localstatedir}/log/tokenmeter
 
 %changelog
 * Sun Dec 06 2026 Noam Alum <noam.alum@gmail.com> - 0.1.0-1
 - Initial package: gateway binary, systemd unit, default configuration,
-  log directory and log rotation.
+  journald logging with an rsyslog copy in /var/log/tokenmeter and log
+  rotation.
