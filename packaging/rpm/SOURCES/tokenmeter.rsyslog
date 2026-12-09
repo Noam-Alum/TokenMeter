@@ -1,0 +1,11 @@
+# Installed as /etc/rsyslog.d/tokenmeter.conf.
+# Copies TokenMeter's journal entries (all priorities, debug included) to its
+# own file and keeps them out of /var/log/messages.
+# Rotated by /etc/logrotate.d/tokenmeter. Root-only: the log holds client IPs.
+if $programname == "tokenmeter" then {
+    action(type="omfile"
+           file="/var/log/tokenmeter/tokenmeter.log"
+           fileCreateMode="0600"
+           dirCreateMode="0750")
+    stop
+}

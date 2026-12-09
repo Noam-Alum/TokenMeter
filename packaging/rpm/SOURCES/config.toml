@@ -1,0 +1,24 @@
+# TokenMeter configuration
+
+[server]
+# Address and port the gateway listens on
+listen = "0.0.0.0:8000"
+
+[ldap]
+host = "<LDAP_HOST>"
+password = "PASS"
+
+[vllm]
+# Base URL of the vLLM endpoint, including scheme and port
+host = "http://VLLM_HOST:8000"
+token = "example"
+
+[probe]
+prompt = "example"
+max_tokens = 100
+
+# Time to measure, in seconds
+measure_secs = 1000
+
+[groups]
+path = "/etc/tokenmeter/groups/"

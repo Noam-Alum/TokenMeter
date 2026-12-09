@@ -1,0 +1,44 @@
+[Unit]
+Description=TokenMeter
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=tokenmeter
+Group=tokenmeter
+WorkingDirectory=/etc/tokenmeter/
+# TOKENMETER_LOG_LEVEL (error, warn, info, debug) is read from here.
+EnvironmentFile=-/etc/sysconfig/tokenmeter
+ExecStart=/usr/bin/tokenmeter --config /etc/tokenmeter/config.toml
+# Policy (/etc/tokenmeter/groups) is reloaded automatically when files
+# change; `systemctl reload tokenmeter` forces a reload. config.toml changes
+# need a restart.
+ExecReload=/bin/kill -HUP $MAINPID
+# Logs go to the journal (journalctl -u tokenmeter), with priorities and
+# fields. rsyslog copies them to /var/log/tokenmeter/tokenmeter.log
+# (/etc/rsyslog.d/tokenmeter.conf), rotated by /etc/logrotate.d/tokenmeter.
+SyslogIdentifier=tokenmeter
+Restart=on-failure
+RestartPreventExitStatus=2
+RestartSec=5s
+TimeoutStartSec=90s
+TimeoutStopSec=90s
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

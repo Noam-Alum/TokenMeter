@@ -1,0 +1,18 @@
+[server]
+listen = "127.0.0.1:8000"
+
+[ldap]
+host = "dc.example.test"
+password = "ldap-secret-value"
+
+[vllm]
+host = "http://vllm.example.test:8000"
+token = "vllm-secret-value"
+
+[probe]
+prompt = "Count from one to ten."
+max_tokens = 100
+measure_secs = 1000
+
+[groups]
+path = "groups"
