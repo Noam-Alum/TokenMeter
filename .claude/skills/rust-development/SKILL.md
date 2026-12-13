@@ -1,13 +1,13 @@
 ---
 name: tokenmeter-rust-development
-description: Apply the TokenMeter Rust engineering standard when designing, implementing, testing, packaging, or reviewing any crate in this workspace (policy config, identity/LDAP, throughput measurement, allocator, gateway) or its CI, RPM and Docker release. Use together with the TokenMeter developer specification.
+description: Apply the TokenMeter Rust engineering standard when designing, implementing, testing, packaging, or reviewing any crate in this workspace (policy config, Kerberos identity, throughput measurement, allocator, gateway) or its CI, RPM and Docker release. Use together with the TokenMeter developer specification.
 ---
 
 # TokenMeter Rust Development
 
 Write maintainable, idiomatic Rust with one authoritative implementation of each
 rule. TokenMeter is a transparent inference gateway: it identifies users by
-source IP through the Domain Controller, loads YAML policy from `groups/`,
+their authenticated Kerberos principal over HTTPS, loads YAML policy from `groups/`,
 measures vLLM throughput, allocates slots, and proxies requests to vLLM. The
 developer specification defines product behavior; this skill defines how the
 code is written, tested and shipped.
@@ -40,10 +40,9 @@ code is written, tested and shipped.
 - Keep the allocator pure: no networking, no clocks, no global state. It takes
   the policy, measured throughput and current demand or bindings, and returns
   allocations and slot decisions. The gateway owns I/O and calls it.
-- Put external systems behind narrow traits owned by the consumer: the
-  Domain Controller lookup (source IP to LDAP name) and the vLLM client used
-  by the gateway and throughput measurement. Production implementations and
-  test fakes implement the same trait; there is one code path above it.
+- Put the vLLM client behind a narrow trait owned by the gateway and throughput
+  measurement. Production implementations and test fakes implement the same
+  trait. Kerberos authentication uses the system GSSAPI.
 - Load configuration into typed `serde` structs, then validate only the
   invariants types cannot express (promises totalling more than 100%,
   non-positive priorities, a member name in more than one group). Validate a
@@ -60,15 +59,15 @@ code is written, tested and shipped.
   `unsafe_code = "forbid"` is set at the workspace level; do not relax it.
   Never mutate the process environment to configure a library.
 - Prefer ordinary Rust types and explicit errors over sentinel values, global
-  state, or panics. Unknown IPs, users not in any group, an unreachable DC,
+  state, or panics. Invalid Kerberos credentials, users without a group,
   invalid YAML, and vLLM failures are expected conditions with typed errors.
-- Async code (gateway, LDAP, measurement) must be cancellation-safe. A client
+- Async code (gateway, authentication, measurement) must be cancellation-safe. A client
   disconnect or the 15-minute time-to-first-token deadline must release any
   bound slot exactly once. Prefer RAII guards for slot bindings over manual
   release calls.
 - Make time injectable (configurable deadline, test clock or paused Tokio
   time) so deadline behavior is testable without waiting 15 minutes.
-- Never log LDAP bind credentials. Keep secrets out of config files that are
+- Never log Kerberos tokens or key material. Keep secrets out of config files that are
   committed or shipped in the RPM.
 
 ## Keep builds and artifacts clean
@@ -77,12 +76,13 @@ code is written, tested and shipped.
   limited to Cargo's declared inputs and output directories.
 - Use Cargo's environment variables for crate-local paths. Do not infer the
   repository root by climbing parent directories.
-- Keep test fixtures (sample `groups/` trees, fake DC mappings, mock vLLM
+- Keep test fixtures (sample `groups/` trees, test Kerberos keys, mock vLLM
   responses) in one test corpus under `tests/` or the owning crate. Do not
   copy them during compilation or ship them in the binary, RPM or image.
-- The RPM ships the binary, the systemd unit and a default config directory;
-  nothing test-only. The Docker image installs that RPM rather than copying
-  a separately built binary, so both artifacts contain the same build.
+- The official container builds the release binary with locked Cargo dependencies
+  and copies it into a slim runtime with the system GSSAPI libraries. The RPM
+  ships the binary, the systemd unit and a default config directory for host
+  installs. Keep test fixtures out of both installed artifacts.
 
 ## Write tests that prove behavior
 
@@ -96,8 +96,8 @@ code is written, tested and shipped.
   28.57 / 71.43, 100), the section 3.3 out-of-BAND example (25% per group,
   5% for a 20% user), and the section 4.4 BAND walkthrough (0, 20 free, CP
   binds 20).
-- Test the gateway end to end against a mock vLLM and a fake Domain
-  Controller: streamed response passed through unchanged, deadline timeout,
+- Test the gateway end to end with a test Kerberos realm and a mock vLLM:
+  streamed response passed through unchanged, deadline timeout,
   first token stopping the timer, and slot release on completion and on
   client cancellation.
 - Compare floating-point throughput with an explicit tolerance.

@@ -1,0 +1,24 @@
+# The image installs the RPM, so container and RPM users run the same artifact.
+FROM rockylinux:10 AS build
+RUN dnf install -y rust-toolset rpm-build systemd-rpm-macros git krb5-devel clang-devel \
+    && dnf clean all
+WORKDIR /src
+COPY .gitignore Cargo.toml Cargo.lock LICENSE ./
+COPY crates/ ./crates/
+COPY packaging/rpm/ ./packaging/rpm/
+# The Docker context intentionally excludes .git. The existing packaging script
+# archives tracked files, so initialize a temporary repository inside the build.
+RUN git init && git add . \
+    && git -c user.name=Builder -c user.email=builder@localhost commit -m build \
+    && packaging/rpm/build.sh
+RUN mkdir /rpms && cp packaging/rpm/build/RPMS/*/tokenmeter-[0-9]*.rpm /rpms/
+
+FROM rockylinux:10 AS runtime
+COPY --from=build /rpms/ /tmp/rpms/
+RUN dnf install -y /tmp/rpms/*.rpm \
+    && dnf clean all \
+    && rm -rf /tmp/rpms \
+    && /usr/bin/systemd-sysusers
+USER tokenmeter
+WORKDIR /etc/tokenmeter
+ENTRYPOINT ["/usr/bin/tokenmeter"]

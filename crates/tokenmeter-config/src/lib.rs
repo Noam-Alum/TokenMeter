@@ -21,6 +21,6 @@ pub use non_empty::NonEmptyString;
 pub use percent::Percent;
 pub use policy::{Group, Member, Policy, PolicyError};
 pub use settings::{
-    GroupsSettings, LdapSettings, ProbeSettings, ServerSettings, Settings, SettingsError,
-    TextPosition, VllmSettings,
+    GroupsSettings, KerberosSettings, LdapSettings, ProbeSettings, ServerSettings, Settings,
+    SettingsError, TextPosition, VllmSettings,
 };

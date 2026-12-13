@@ -10,9 +10,8 @@ use std::sync::Arc;
 use clap::Parser;
 use std::time::Duration;
 
-use tokenmeter::{ActivePolicy, ClientRegistry, active_policy, gateway};
+use tokenmeter::{ActivePolicy, active_policy, kerberos};
 use tokenmeter_config::Settings;
-use tokio::net::TcpListener;
 use tracing::level_filters::LevelFilter;
 
 use crate::cli::Cli;
@@ -72,12 +71,12 @@ async fn run(settings: &Settings, policy: Arc<ActivePolicy>) -> io::Result<()> {
     }
     reload_on_sighup(policy);
 
-    let listen = settings.server.listen;
-    let listener = TcpListener::bind(listen)
-        .await
-        .map_err(|err| io::Error::new(err.kind(), format!("cannot listen on {listen}: {err}")))?;
-    tracing::info!(%listen, "gateway listening on {listen}");
-    gateway::serve(listener, Arc::new(ClientRegistry::new()), shutdown_signal()).await
+    kerberos::serve(
+        settings.server.listen,
+        &settings.server.kerberos,
+        shutdown_signal(),
+    )
+    .await
 }
 
 fn config_error(err: &dyn std::error::Error) -> ExitCode {

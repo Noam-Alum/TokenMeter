@@ -1,0 +1,20 @@
+[server]
+listen = "0.0.0.0:8443"
+
+[server.kerberos]
+service_principal = "HTTP/gateway.corp.example.com@CORP.EXAMPLE.COM"
+certificate = "/etc/tokenmeter/credentials/tls.crt"
+private_key = "/etc/tokenmeter/credentials/tls.key"
+require_channel_binding = true
+
+[vllm]
+host = "http://vllm.inference.svc.cluster.local:8000"
+token = "replace-with-vllm-token"
+
+[probe]
+prompt = "Count from one to ten."
+max_tokens = 100
+measure_secs = 10
+
+[groups]
+path = "/etc/tokenmeter/groups"

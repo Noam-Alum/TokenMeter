@@ -20,8 +20,8 @@ use crate::{HttpUrl, NonEmptyString};
 pub struct Settings {
     /// Where the gateway accepts agent requests.
     pub server: ServerSettings,
-    /// Domain Controller connection.
-    pub ldap: LdapSettings,
+    /// Legacy directory settings accepted for compatibility with existing files.
+    pub ldap: Option<LdapSettings>,
     /// vLLM endpoint.
     pub vllm: VllmSettings,
     /// Throughput measurement probe.
@@ -37,6 +37,25 @@ pub struct Settings {
 pub struct ServerSettings {
     /// Address and port the gateway listens on.
     pub listen: SocketAddr,
+    /// Required Kerberos authentication over HTTPS. The service keytab is selected
+    /// externally with `KRB5_KTNAME`; no credentials are stored in this config.
+    pub kerberos: KerberosSettings,
+}
+
+/// `[server.kerberos]`: authentication requires both HTTPS credential paths.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct KerberosSettings {
+    /// Full Kerberos principal, for example `HTTP/gateway.example.test@EXAMPLE.TEST`.
+    pub service_principal: NonEmptyString,
+    /// PEM certificate chain. Relative paths resolve against the config file.
+    pub certificate: PathBuf,
+    /// PEM private key. Relative paths resolve against the config file.
+    pub private_key: PathBuf,
+    /// Require clients to prove the Kerberos exchange is bound to the TLS certificate.
+    #[serde(default)]
+    pub require_channel_binding: bool,
 }
 
 /// `[ldap]`
@@ -183,6 +202,15 @@ impl Settings {
         if settings.groups.path.is_relative() {
             if let Some(base) = path.parent() {
                 settings.groups.path = base.join(&settings.groups.path);
+            }
+        }
+        if let Some(base) = path.parent() {
+            let kerberos = &mut settings.server.kerberos;
+            if kerberos.certificate.is_relative() {
+                kerberos.certificate = base.join(&kerberos.certificate);
+            }
+            if kerberos.private_key.is_relative() {
+                kerberos.private_key = base.join(&kerberos.private_key);
             }
         }
         Ok(settings)

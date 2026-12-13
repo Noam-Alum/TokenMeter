@@ -1,0 +1,97 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tokenmeter
+spec:
+  # Keep one acceptor per keytab while the Kerberos replay cache is pod-local.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: tokenmeter
+  template:
+    metadata:
+      labels:
+        app: tokenmeter
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: registry.corp.example.com/platform/tokenmeter:ad-pilot
+          args: [--config, /etc/tokenmeter/config/config.toml]
+          ports:
+            - name: https
+              containerPort: 8443
+          readinessProbe:
+            tcpSocket:
+              port: https
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: KRB5_CONFIG
+              value: /etc/tokenmeter/realm/krb5.conf
+            - name: KRB5_KTNAME
+              value: FILE:/etc/tokenmeter/credentials/gateway.keytab
+            - name: KRB5RCACHEDIR
+              value: /tmp
+          volumeMounts:
+            - name: config
+              mountPath: /etc/tokenmeter/config
+              readOnly: true
+            - name: credentials
+              mountPath: /etc/tokenmeter/credentials
+              readOnly: true
+            - name: realm
+              mountPath: /etc/tokenmeter/realm
+              readOnly: true
+            - name: policy
+              mountPath: /etc/tokenmeter/groups
+              readOnly: true
+            - name: replay-cache
+              mountPath: /tmp
+      volumes:
+        - name: config
+          secret:
+            secretName: tokenmeter-config
+            defaultMode: 288 # 0440
+        - name: credentials
+          secret:
+            secretName: tokenmeter-credentials
+            defaultMode: 288 # 0440
+        - name: realm
+          configMap:
+            name: tokenmeter-realm
+        - name: policy
+          configMap:
+            name: tokenmeter-policy
+            items:
+              - key: group-config.yaml
+                path: example/config.yaml
+              - key: member.yaml
+                path: example/alice.yaml
+        - name: replay-cache
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tokenmeter
+spec:
+  type: ClusterIP
+  selector:
+    app: tokenmeter
+  ports:
+    - name: https
+      port: 443
+      targetPort: https

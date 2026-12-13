@@ -21,6 +21,9 @@ Source7:        tokenmeter.rsyslog
 # Distro Rust toolchain and the %%cargo_* macros (MSRV 1.85).
 BuildRequires:  rust-toolset >= 1.85
 BuildRequires:  systemd-rpm-macros
+BuildRequires:  krb5-devel
+BuildRequires:  clang-devel
+Requires:       krb5-libs
 Requires:       logrotate
 # Writes /var/log/tokenmeter/tokenmeter.log from the journal.
 Requires:       rsyslog
@@ -29,7 +32,7 @@ Requires:       rsyslog
 
 %description
 TokenMeter is a transparent inference gateway in front of vLLM. It identifies
-users by source IP through the Domain Controller, loads group policy from
+users by their authenticated Kerberos principal over HTTPS, loads group policy from
 /etc/tokenmeter/groups, and allocates shared inference throughput to groups
 and users.
 
@@ -86,7 +89,7 @@ fi
 %{_sysusersdir}/tokenmeter.conf
 %dir %attr(0750,root,tokenmeter) %{_sysconfdir}/tokenmeter
 %dir %attr(0750,root,tokenmeter) %{_sysconfdir}/tokenmeter/groups
-# Holds the LDAP password and vLLM token: readable by the service only.
+# May hold service credentials: readable by the service only.
 %config(noreplace) %attr(0640,root,tokenmeter) %{_sysconfdir}/tokenmeter/config.toml
 %config(noreplace) %{_sysconfdir}/sysconfig/tokenmeter
 %config(noreplace) %{_sysconfdir}/logrotate.d/tokenmeter

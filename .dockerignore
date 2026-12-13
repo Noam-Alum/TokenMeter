@@ -1,0 +1,9 @@
+.git
+.idea
+target
+packaging/rpm/build
+lab/kerberos/generated
+*.keytab
+*.ccache
+*.key
+**/__pycache__

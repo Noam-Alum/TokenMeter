@@ -1,0 +1,20 @@
+[server]
+listen = "0.0.0.0:8443"
+
+[server.kerberos]
+service_principal = "HTTP/gateway.tokenmeter.test@TOKENMETER.TEST"
+certificate = "/run/gateway/server.crt"
+private_key = "/run/gateway/server.key"
+require_channel_binding = true
+
+# The existing configuration schema requires these fields. This identity lab
+# does not contact vLLM. These are inert, non-secret placeholders.
+[vllm]
+host = "http://unused.tokenmeter.test:8000"
+token = "unused"
+[probe]
+prompt = "unused"
+max_tokens = 1
+measure_secs = 1
+[groups]
+path = "/lab/groups"
