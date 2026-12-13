@@ -43,8 +43,9 @@ fn assert_rejected(from: &str, to: &str, mentions: &str) {
 fn loads_fixture() {
     let settings = Settings::load(fixture_config()).expect("fixture is valid");
     assert_eq!(settings.server.listen.to_string(), "127.0.0.1:8000");
-    assert_eq!(settings.ldap.host.as_str(), "dc.example.test");
-    assert_eq!(settings.ldap.password.expose_secret(), "ldap-secret-value");
+    let ldap = settings.ldap.expect("legacy LDAP settings still load");
+    assert_eq!(ldap.host.as_str(), "dc.example.test");
+    assert_eq!(ldap.password.expose_secret(), "ldap-secret-value");
     assert_eq!(
         settings.vllm.host.as_url().as_str(),
         "http://vllm.example.test:8000/"
@@ -53,6 +54,21 @@ fn loads_fixture() {
     assert_eq!(settings.probe.prompt.as_str(), "Count from one to ten.");
     assert_eq!(settings.probe.max_tokens.get(), 100);
     assert_eq!(settings.probe.measure_secs.get(), 1000);
+}
+
+#[test]
+fn kerberos_requires_tls_paths_and_resolves_them_against_config() {
+    let (_dir, path, result) = load_modified("[ldap]", "[ldap]");
+    let kerberos = result.expect("valid config").server.kerberos;
+    let base = path.parent().unwrap();
+    assert_eq!(kerberos.certificate, base.join("tls/server.crt"));
+    assert_eq!(kerberos.private_key, base.join("tls/server.key"));
+    assert_rejected("private_key = \"tls/server.key\"", "", "private_key");
+    assert_rejected(
+        "HTTP/gateway.example.test@EXAMPLE.TEST",
+        " ",
+        "service_principal",
+    );
 }
 
 #[test]
@@ -65,7 +81,7 @@ fn resolves_relative_groups_path_against_config_dir() {
     assert_eq!(settings.groups.path, expected);
     // The resolved path loads the spec example policy.
     let policy = Policy::load(&settings.groups.path).expect("groups load");
-    assert!(policy.lookup("ns1234354").is_some());
+    assert!(policy.lookup("ns1234354@EXAMPLE.TEST").is_some());
 }
 
 #[test]

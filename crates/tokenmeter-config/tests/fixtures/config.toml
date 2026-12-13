@@ -1,6 +1,11 @@
 [server]
 listen = "127.0.0.1:8000"
 
+[server.kerberos]
+service_principal = "HTTP/gateway.example.test@EXAMPLE.TEST"
+certificate = "tls/server.crt"
+private_key = "tls/server.key"
+
 [ldap]
 host = "dc.example.test"
 password = "ldap-secret-value"

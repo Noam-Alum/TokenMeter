@@ -4,9 +4,14 @@
 # Address and port the gateway listens on
 listen = "0.0.0.0:8000"
 
-[ldap]
-host = "<LDAP_HOST>"
-password = "PASS"
+# Required Kerberos over HTTPS. Set KRB5_CONFIG and KRB5_KTNAME in
+# /etc/sysconfig/tokenmeter, and provision the matching service keytab.
+[server.kerberos]
+service_principal = "HTTP/gateway.company.local@COMPANY.LOCAL"
+certificate = "/etc/tokenmeter/tls/server.crt"
+private_key = "/etc/tokenmeter/tls/server.key"
+# Enable after verifying that the Windows and Linux clients supply TLS channel binding.
+# require_channel_binding = true
 
 [vllm]
 # Base URL of the vLLM endpoint, including scheme and port

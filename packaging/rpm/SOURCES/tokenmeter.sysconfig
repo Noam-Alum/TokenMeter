@@ -3,3 +3,7 @@
 
 # Log level: error (only errors), warn, info (default) or debug (everything).
 TOKENMETER_LOG_LEVEL=info
+
+# Set these to the realm config and service keytab provisioned for TokenMeter.
+# KRB5_CONFIG=/etc/krb5.conf
+# KRB5_KTNAME=FILE:/etc/tokenmeter/gateway.keytab

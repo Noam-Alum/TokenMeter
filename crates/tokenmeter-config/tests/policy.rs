@@ -69,10 +69,15 @@ fn loads_spec_section_2_cp_example() {
         .collect();
     assert_eq!(
         members,
-        [("alon", "ns1234354", 2), ("talya", "ns12312452", 5)]
+        [
+            ("alon", "ns1234354@EXAMPLE.TEST", 2),
+            ("talya", "ns12312452@EXAMPLE.TEST", 5)
+        ]
     );
 
-    let (group, member) = policy.lookup("ns12312452").expect("talya is known");
+    let (group, member) = policy
+        .lookup("ns12312452@EXAMPLE.TEST")
+        .expect("talya is known");
     assert_eq!((group.name(), member.label()), ("cp", "talya"));
     assert!(policy.lookup("ns0000000").is_none());
     assert!(
