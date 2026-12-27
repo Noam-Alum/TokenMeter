@@ -2,6 +2,7 @@
 
 use std::ffi::OsStr;
 use std::fs;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -10,7 +11,7 @@ use serde::de::DeserializeOwned;
 use super::{Group, Member, PolicyError};
 use crate::{NonEmptyString, Percent};
 
-const GROUP_CONFIG: &str = "config.yaml";
+pub(super) const GROUP_CONFIG: &str = "config.yaml";
 const YAML_EXTENSION: &str = "yaml";
 
 /// `groups/<group>/config.yaml`.
@@ -19,6 +20,8 @@ const YAML_EXTENSION: &str = "yaml";
 struct GroupFile {
     priority: u32,
     promised_tps: Percent,
+    #[serde(default)]
+    speed_level: Percent,
 }
 
 /// `groups/<group>/<label>.yaml`.
@@ -27,6 +30,9 @@ struct GroupFile {
 struct MemberFile {
     name: NonEmptyString,
     priority: u32,
+    #[serde(default)]
+    speed_level: Percent,
+    assured_requests: Option<NonZeroU32>,
 }
 
 /// Loads every group under `root`, ordered by directory name.
@@ -48,6 +54,7 @@ fn load_group(dir: PathBuf, config: &Path) -> Result<Group, PolicyError> {
     let GroupFile {
         priority,
         promised_tps,
+        speed_level,
     } = parse(config)?;
 
     let mut members = Vec::new();
@@ -65,18 +72,26 @@ fn load_group(dir: PathBuf, config: &Path) -> Result<Group, PolicyError> {
         dir,
         priority,
         promised_tps,
+        speed_level,
         members,
     })
 }
 
 fn load_member(path: PathBuf) -> Result<Member, PolicyError> {
     let label = utf8_name(&path, path.file_stem())?;
-    let MemberFile { name, priority } = parse(&path)?;
+    let MemberFile {
+        name,
+        priority,
+        speed_level,
+        assured_requests,
+    } = parse(&path)?;
     Ok(Member {
         label,
         path,
         name: name.as_str().to_owned(),
         priority,
+        speed_level,
+        assured_requests,
     })
 }
 

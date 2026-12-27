@@ -53,6 +53,68 @@ fn loads_fixture() {
     assert_eq!(settings.probe.prompt.as_str(), "Count from one to ten.");
     assert_eq!(settings.probe.max_tokens.get(), 100);
     assert_eq!(settings.probe.measure_secs.get(), 1000);
+    assert_eq!(settings.scheduler.max_active.get(), 100);
+    assert_eq!(settings.scheduler.min_active.get(), 20);
+}
+
+// The values the scheduler plan confirms; the deadline is spec section 1.2.
+#[test]
+fn optional_scheduler_settings_default_to_the_plan() {
+    let settings = Settings::load(fixture_config()).expect("fixture is valid");
+    assert_eq!(settings.server.first_token_secs.get(), 15 * 60);
+    assert_eq!(settings.server.status_listen, None);
+    let scheduler = &settings.scheduler;
+    assert_eq!(scheduler.limit_hold_secs, 5);
+    assert_eq!(scheduler.start_protect_secs, 2);
+    assert_eq!(scheduler.starved_turn_secs, 5);
+    assert_eq!(scheduler.starved_turn_growth, 1.5);
+    assert_eq!(scheduler.compact_max_output_tokens.get(), 20_000);
+    assert_eq!(scheduler.max_pause_secs.get(), 4 * 60 * 60);
+    assert_eq!(scheduler.reconnect_limit_secs.get(), 2 * 60 * 60);
+    let stems: Vec<_> = scheduler.compact_stems.iter().map(|s| s.as_str()).collect();
+    assert_eq!(stems, ["summar", "continu"]);
+}
+
+#[test]
+fn context_limit_can_be_switched_off() {
+    let (_dir, _path, result) = load_modified(
+        "min_active = 20",
+        "min_active = 20\nstarved_context_tokens = 0",
+    );
+    let settings = result.expect("0 is the documented off value");
+    assert_eq!(settings.scheduler.starved_context_tokens, 0);
+}
+
+#[test]
+fn rejects_min_active_above_max_active() {
+    let (_dir, path, result) = load_modified("min_active = 20", "min_active = 101");
+    let err = result.expect_err("rejected");
+    assert!(matches!(err, SettingsError::ActiveBounds { .. }), "{err:?}");
+    let message = err.to_string();
+    for word in [
+        &path.display().to_string(),
+        "min_active (101)",
+        "max_active (100)",
+    ] {
+        assert!(message.contains(word), "{message}");
+    }
+}
+
+#[test]
+fn rejects_turns_that_would_shrink() {
+    for growth in ["0.9", "nan", "inf"] {
+        assert_rejected(
+            "min_active = 20",
+            &format!("min_active = 20\nstarved_turn_growth = {growth}"),
+            "1 or more",
+        );
+    }
+}
+
+#[test]
+fn rejects_zero_and_missing_active_limits() {
+    assert_rejected("max_active = 100", "max_active = 0", "max_active");
+    assert_rejected("min_active = 20", "", "min_active");
 }
 
 #[test]

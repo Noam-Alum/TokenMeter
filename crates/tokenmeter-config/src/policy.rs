@@ -5,6 +5,7 @@ mod loader;
 mod validation;
 
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 pub use error::PolicyError;
@@ -30,6 +31,7 @@ pub struct Group {
     dir: PathBuf,
     priority: u32,
     promised_tps: Percent,
+    speed_level: Percent,
     members: Vec<Member>,
 }
 
@@ -40,6 +42,9 @@ pub struct Member {
     path: PathBuf,
     name: String,
     priority: u32,
+    speed_level: Percent,
+    /// `None` when the file does not set it.
+    assured_requests: Option<NonZeroU32>,
 }
 
 impl Policy {
@@ -53,8 +58,9 @@ impl Policy {
     ///
     /// Returns a [`PolicyError`] naming the offending file or directory when
     /// a file cannot be read or parsed, a group has no members, a member
-    /// name appears in more than one file, or group promises total more
-    /// than 100%. No partial policy is ever returned.
+    /// name appears in more than one file, group promises total more than
+    /// 100%, or a speed level is set in a group without a promise. No partial
+    /// policy is ever returned.
     pub fn load(root: impl AsRef<Path>) -> Result<Self, PolicyError> {
         let groups = loader::load_groups(root.as_ref())?;
         validation::validate(groups)
@@ -99,7 +105,23 @@ impl Group {
     /// Whether the group has no promise and only borrows leftovers
     /// (spec section 3.3).
     pub fn is_out_of_band(&self) -> bool {
-        self.promised_tps.get() == 0
+        self.promised_tps.is_zero()
+    }
+
+    /// The speed level every member starts from: the percentage of the
+    /// model's top speed promised to each assured request. 0 is no promise.
+    pub fn speed_level(&self) -> Percent {
+        self.speed_level
+    }
+
+    /// The speed level that applies to `member` of this group: the higher of
+    /// the group's level and the member's own. A member with priority 0 has
+    /// none, because such work is paused before anything else.
+    pub fn speed_level_of(&self, member: &Member) -> Percent {
+        if member.priority == 0 {
+            return Percent::default();
+        }
+        self.speed_level.max(member.speed_level)
     }
 
     /// Members, ordered by file name. Never empty.
@@ -127,5 +149,22 @@ impl Member {
     /// Relative weight within the group; 0 is allowed.
     pub fn priority(&self) -> u32 {
         self.priority
+    }
+
+    /// The level set in the member's own file, 0 if none. The level that
+    /// applies is [`Group::speed_level_of`].
+    pub fn speed_level(&self) -> Percent {
+        self.speed_level
+    }
+
+    /// How many of this user's concurrent requests carry the speed promise
+    /// while their speed level is above 0; 1 unless the file sets it.
+    pub fn assured_requests(&self) -> NonZeroU32 {
+        self.assured_requests.unwrap_or(NonZeroU32::MIN)
+    }
+
+    /// Whether the member's file sets `assured_requests`.
+    pub fn sets_assured_requests(&self) -> bool {
+        self.assured_requests.is_some()
     }
 }

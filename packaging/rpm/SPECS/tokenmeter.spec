@@ -59,6 +59,10 @@ install -D -m 0644 %{SOURCE5} %{buildroot}%{_sysconfdir}/sysconfig/tokenmeter
 install -D -m 0644 %{SOURCE6} %{buildroot}%{_sysconfdir}/logrotate.d/tokenmeter
 install -D -m 0644 %{SOURCE7} %{buildroot}%{_sysconfdir}/rsyslog.d/tokenmeter.conf
 install -d -m 0750 %{buildroot}%{_localstatedir}/log/tokenmeter
+# The scheduler plugin runs inside vLLM's Python, not on this package's behalf.
+install -d %{buildroot}%{_datadir}/tokenmeter/vllm-scheduler/tokenmeter_scheduler
+install -m 0644 vllm-scheduler/tokenmeter_scheduler/*.py \
+    %{buildroot}%{_datadir}/tokenmeter/vllm-scheduler/tokenmeter_scheduler/
 
 %pre
 # The user must exist before files owned by it are installed.
@@ -81,9 +85,11 @@ fi
 
 %files
 %license LICENSE LICENSE.dependencies cargo-vendor.txt
+%doc docs/scheduler-operations.md
 %{_bindir}/tokenmeter
 %{_unitdir}/tokenmeter.service
 %{_sysusersdir}/tokenmeter.conf
+%{_datadir}/tokenmeter/
 %dir %attr(0750,root,tokenmeter) %{_sysconfdir}/tokenmeter
 %dir %attr(0750,root,tokenmeter) %{_sysconfdir}/tokenmeter/groups
 # Holds the LDAP password and vLLM token: readable by the service only.

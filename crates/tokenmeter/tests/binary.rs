@@ -50,6 +50,12 @@ prompt = "Count from one to ten."
 max_tokens = 100
 measure_secs = 1000
 
+[scheduler]
+max_active = 100
+min_active = 20
+socket = "scheduler.sock"
+benchmark = "benchmark.toml"
+
 [groups]
 path = "groups"
 "#
@@ -94,6 +100,81 @@ fn invalid_policy_exits_with_config_status() {
     // and `journalctl -o cat` show only the message.
     let message = format!("invalid configuration: invalid {}", bad.display());
     assert!(logs.contains(&message), "{logs}");
+}
+
+#[test]
+fn check_describes_the_policy_and_exits() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = write_config(dir.path(), 1);
+    fs::write(
+        dir.path().join("groups/cp/config.yaml"),
+        "priority: 5\npromised_tps: 30\nspeed_level: 50\n",
+    )
+    .expect("write");
+    let check = || {
+        let output = run(&config, &["check"]);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let without = check();
+    assert!(
+        without.contains("the policy is valid; groups: 1"),
+        "{without}"
+    );
+    assert!(without.contains("no effect until"), "{without}");
+
+    let mut table =
+        String::from("runs = 1\nmeasure_secs = 1\nprompt_tokens = 1\n[setup]\nmodel = \"m\"\n");
+    for running in 1..=100 {
+        let rate = 60.0 - 0.4 * f64::from(running - 1);
+        table.push_str(&format!(
+            "[[speed]]\nrunning = {running}\nrequest_tps = {rate:.1}\ntotal_tps = 1.0\n"
+        ));
+    }
+    let path = dir.path().join("benchmark.toml");
+    fs::write(&path, &table).expect("write");
+    let with = check();
+    assert!(
+        with.contains("cp: speed level 50 is 30.0 tokens/s"),
+        "{with}"
+    );
+    assert!(with.contains("at most 76 requests run"), "{with}");
+    assert!(!with.contains("no effect until"), "{with}");
+
+    // max_active above what the benchmark reached.
+    let short = table
+        .split("[[speed]]\nrunning = 51")
+        .next()
+        .expect("a table");
+    fs::write(&path, short).expect("write");
+    let output = run(&config, &["check"]);
+    assert_eq!(output.status.code(), Some(EXIT_CONFIG), "{output:?}");
+    let logs = String::from_utf8_lossy(&output.stdout);
+    assert!(logs.contains("at most 50 requests fit in memory"), "{logs}");
+}
+
+#[test]
+fn the_benchmark_and_the_service_do_not_run_together() {
+    let running = Running::start(&[], &[]);
+    let output = run(&running.dir.path().join("config.toml"), &["benchmark"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let logs = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        logs.contains("another TokenMeter is using the socket"),
+        "{logs}"
+    );
+}
+
+#[test]
+fn an_https_endpoint_is_a_configuration_error() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = write_config(dir.path(), 1);
+    let text = fs::read_to_string(&config).expect("read");
+    fs::write(&config, text.replace("http://vllm", "https://vllm")).expect("write");
+    let output = run(&config, &[]);
+    assert_eq!(output.status.code(), Some(EXIT_CONFIG), "{output:?}");
+    let logs = String::from_utf8_lossy(&output.stdout);
+    assert!(logs.contains("https"), "{logs}");
 }
 
 #[test]
@@ -279,6 +360,19 @@ fn policy_file_change_is_hot_reloaded() {
     let logs = service.stop();
     assert!(logs.contains("watching "), "{logs}");
     assert!(logs.contains("policy reloaded from "), "{logs}");
+}
+
+#[test]
+fn what_cannot_work_in_a_new_policy_is_logged() {
+    let service = Running::start(&[], &[]);
+    let group = service.dir.path().join("groups/cp/config.yaml");
+    fs::write(&group, "priority: 5\npromised_tps: 30\nspeed_level: 50\n").expect("write");
+    settle();
+    let logs = service.stop();
+    assert!(logs.contains("policy reloaded from "), "{logs}");
+    // Once: the policy it started with has no speed level.
+    let warning = "policy: speed levels have no effect until";
+    assert_eq!(logs.matches(warning).count(), 1, "{logs}");
 }
 
 #[test]

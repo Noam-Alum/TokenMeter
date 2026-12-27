@@ -3,6 +3,8 @@
 [server]
 # Address and port the gateway listens on
 listen = "0.0.0.0:8000"
+# Where operators read the live BAND data (GET /band). Agents must not reach it
+#status_listen = "127.0.0.1:8001"
 
 [ldap]
 host = "<LDAP_HOST>"
@@ -19,6 +21,18 @@ max_tokens = 100
 
 # Time to measure, in seconds
 measure_secs = 1000
+
+# Prompt size of a benchmark request, in tokens; the prompt is repeated to reach
+# it. Use the size of real requests. 0 sends the prompt once
+#context_tokens = 0
+
+[scheduler]
+# Most requests that generate at the same time. More than that take turns. May
+# not be higher than the number the benchmark found to fit in GPU memory
+max_active = 100
+
+# The lowest number a speed level may reduce it to
+min_active = 20
 
 [groups]
 path = "/etc/tokenmeter/groups/"

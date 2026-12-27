@@ -25,6 +25,14 @@ RestartSec=5s
 TimeoutStartSec=90s
 TimeoutStopSec=90s
 UMask=0027
+# /run/tokenmeter holds the socket of the vLLM scheduler plugin. It stays when
+# the service stops, so a container that mounts it does not lose it.
+RuntimeDirectory=tokenmeter
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+# /var/lib/tokenmeter holds the benchmark table.
+StateDirectory=tokenmeter
+StateDirectoryMode=0750
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full

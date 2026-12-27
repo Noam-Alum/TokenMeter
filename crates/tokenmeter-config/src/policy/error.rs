@@ -61,4 +61,12 @@ pub enum PolicyError {
         /// Names of groups with a positive promise.
         groups: Vec<String>,
     },
+
+    /// A speed level is set in a group with `promised_tps: 0`, or in the file
+    /// of one of its members. The group's promise is what backs a level.
+    #[error("{}: speed_level needs a group with promised_tps above 0", path.display())]
+    SpeedLevelWithoutPromise {
+        /// The group's `config.yaml` or the member file that sets the level.
+        path: PathBuf,
+    },
 }

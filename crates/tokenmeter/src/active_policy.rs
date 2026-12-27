@@ -8,12 +8,13 @@
 //! reload.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use tokenmeter_config::{Policy, PolicyError};
 use tokio::sync::mpsc;
+use tokio::sync::watch::{Receiver, Sender};
 
 /// The active policy and the directory it is loaded from.
 ///
@@ -22,7 +23,7 @@ use tokio::sync::mpsc;
 #[derive(Debug)]
 pub struct ActivePolicy {
     dir: PathBuf,
-    current: RwLock<Arc<Policy>>,
+    current: Sender<Arc<Policy>>,
 }
 
 /// What a reload did.
@@ -45,7 +46,7 @@ impl ActivePolicy {
         let policy = Policy::load(&dir)?;
         Ok(Self {
             dir,
-            current: RwLock::new(Arc::new(policy)),
+            current: Sender::new(Arc::new(policy)),
         })
     }
 
@@ -56,12 +57,12 @@ impl ActivePolicy {
 
     /// A snapshot of the policy in force now.
     pub fn current(&self) -> Arc<Policy> {
-        Arc::clone(
-            &self
-                .current
-                .read()
-                .unwrap_or_else(|poison| poison.into_inner()),
-        )
+        Arc::clone(&self.current.borrow())
+    }
+
+    /// Follows the policy: the receiver notices every change.
+    pub fn subscribe(&self) -> Receiver<Arc<Policy>> {
+        self.current.subscribe()
     }
 
     /// Loads and validates the directory again and activates the result.
@@ -72,23 +73,27 @@ impl ActivePolicy {
     /// policy then stays active.
     pub fn reload(&self) -> Result<Reloaded, PolicyError> {
         let policy = Policy::load(&self.dir)?;
-        // Holding the lock only for the swap; replacing an Arc cannot leave
-        // the policy half-updated, so a poisoned lock is still usable.
-        let mut current = self
-            .current
-            .write()
-            .unwrap_or_else(|poison| poison.into_inner());
-        if current.groups() == policy.groups() {
+        if self.current().groups() == policy.groups() {
             return Ok(Reloaded::Unchanged);
         }
-        *current = Arc::new(policy);
+        self.current.send_replace(Arc::new(policy));
         Ok(Reloaded::Changed)
     }
 
     /// Reloads and logs the outcome. Used by the watcher and by `SIGHUP`.
-    pub fn reload_and_log(&self, trigger: &str) {
+    pub async fn reload_and_log(self: &Arc<Self>, trigger: &str) {
+        let policy = Arc::clone(self);
+        // Reading many files takes a while, and requests are served meanwhile.
+        let reload = tokio::task::spawn_blocking(move || policy.reload());
+        let reloaded = match reload.await {
+            Ok(reloaded) => reloaded,
+            Err(err) => {
+                tracing::error!(error = %err, trigger, "policy not reloaded: {err}");
+                return;
+            }
+        };
         let dir = self.dir.display();
-        match self.reload() {
+        match reloaded {
             Ok(Reloaded::Changed) => {
                 let groups = self.current().groups().len();
                 tracing::info!(
@@ -156,7 +161,7 @@ pub fn watch(
                     Err(_elapsed) => break,
                 }
             }
-            policy.reload_and_log("file change");
+            policy.reload_and_log("file change").await;
         }
     }))
 }

@@ -1,0 +1,47 @@
+{
+  "to_plugin": [
+    {
+      "type": "snapshot",
+      "epoch": "e1",
+      "version": 1,
+      "limit": 60,
+      "timing": {"start_protect_secs": 2, "max_pause_secs": 14400, "reconnect_limit_secs": 7200},
+      "requests": [
+        {"id": "a", "user": "alon", "arrival": 7, "share": 1.0, "class": "assured", "turn_secs": 5.0},
+        {"id": "b", "user": "alon", "arrival": 8, "share": 0.75, "class": "extra", "turn_secs": 7.5}
+      ]
+    },
+    {
+      "type": "update",
+      "epoch": "e1",
+      "version": 2,
+      "limit": 59,
+      "set": [
+        {"id": "b", "user": "alon", "arrival": 8, "share": 0.5, "class": "borrowed", "turn_secs": 7.5},
+        {"id": "c", "user": "eve", "arrival": 9, "share": 0.0, "class": "priority_zero", "turn_secs": 5.0, "max_output_tokens": 20000}
+      ],
+      "remove": ["a"]
+    }
+  ],
+  "from_plugin": [
+    {
+      "type": "hello",
+      "protocol": 1,
+      "replica": 0,
+      "epoch": "e1",
+      "setup": {"vllm": "0.35.0", "model": "m"},
+      "max_sequences": 256,
+      "block_size": 16,
+      "blocks_total": 1000,
+      "requests": [{"id": "a", "tokens": 100, "first_token": true, "in_memory": false}]
+    },
+    {"type": "added", "id": "b", "tokens": 200},
+    {"type": "first_token", "id": "b"},
+    {"type": "moved_out", "id": "b"},
+    {"type": "brought_back", "id": "b"},
+    {"type": "finished", "id": "b"},
+    {"type": "stats", "steps": 50, "seconds": 2.0, "active": 20.5, "memory_waits": 3, "blocks_free": 400},
+    {"type": "ack", "version": 1},
+    {"type": "resync"}
+  ]
+}

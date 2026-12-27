@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
+use super::loader::GROUP_CONFIG;
 use super::{Group, Policy, PolicyError};
 use crate::Percent;
 
@@ -15,6 +16,19 @@ pub(super) fn validate(groups: Vec<Group>) -> Result<Policy, PolicyError> {
         return Err(PolicyError::EmptyGroup {
             dir: group.dir.clone(),
         });
+    }
+
+    for group in groups.iter().filter(|group| group.is_out_of_band()) {
+        if !group.speed_level.is_zero() {
+            return Err(PolicyError::SpeedLevelWithoutPromise {
+                path: group.dir.join(GROUP_CONFIG),
+            });
+        }
+        if let Some(member) = group.members.iter().find(|m| !m.speed_level.is_zero()) {
+            return Err(PolicyError::SpeedLevelWithoutPromise {
+                path: member.path.clone(),
+            });
+        }
     }
 
     let mut by_name = HashMap::new();

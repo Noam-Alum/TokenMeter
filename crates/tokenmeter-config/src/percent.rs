@@ -4,15 +4,26 @@ use serde::Deserialize;
 
 /// A whole percentage from 0 to 100 inclusive.
 ///
-/// Used for `promised_tps`, which is a share of total endpoint throughput,
-/// not a rate in tokens per second.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+/// Used for `promised_tps`, a share of total endpoint throughput, and for
+/// `speed_level`, a share of the model's top speed. Neither is a rate in
+/// tokens per second. The default is 0%.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(try_from = "u8")]
 pub struct Percent(u8);
 
 impl Percent {
     /// The largest valid percentage.
     pub const MAX: u8 = 100;
+
+    /// Whether this is 0%.
+    pub fn is_zero(self) -> bool {
+        self.0 == 0
+    }
+
+    /// This percentage of `whole`.
+    pub fn of(self, whole: f64) -> f64 {
+        whole * f64::from(self.0) / f64::from(Self::MAX)
+    }
 
     /// Returns the percentage as a number from 0 to 100.
     pub fn get(self) -> u8 {

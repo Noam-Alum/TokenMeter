@@ -14,5 +14,9 @@ prompt = "Count from one to ten."
 max_tokens = 100
 measure_secs = 1000
 
+[scheduler]
+max_active = 100
+min_active = 20
+
 [groups]
 path = "groups"

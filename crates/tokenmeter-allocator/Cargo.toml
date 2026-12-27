@@ -1,0 +1,19 @@
+[package]
+name = "tokenmeter-allocator"
+version = "0.1.0"
+description = "Pure allocation rules: who runs on the endpoint, and at what share"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+thiserror.workspace = true
+tokenmeter-config.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

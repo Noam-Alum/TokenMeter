@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/tokenmeter",
+    "crates/tokenmeter-allocator",
     "crates/tokenmeter-config",
 ]
 resolver = "3"
@@ -15,11 +16,16 @@ repository = "https://github.com/Noam-Alum/TokenMeter"
 axum = "0.8"
 clap = { version = "4", features = ["derive", "env"] }
 notify = "8"
+http-body-util = "0.1"
+hyper = "1"
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 secrecy = { version = "0.10", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 serde_yaml_ng = "0.10"
 tempfile = "3"
 thiserror = "2"
+tokenmeter-allocator = { path = "crates/tokenmeter-allocator" }
 tokenmeter-config = { path = "crates/tokenmeter-config" }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 toml = "1"

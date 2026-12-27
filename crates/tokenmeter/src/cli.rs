@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use clap::{Parser, ValueEnum};
+use clap::{Parser, Subcommand, ValueEnum};
 use tracing::level_filters::LevelFilter;
 
 /// Default location installed by the RPM.
@@ -24,6 +24,46 @@ pub(crate) struct Cli {
         default_value_t = LogLevel::Info
     )]
     pub(crate) log_level: LogLevel,
+
+    /// What to do; serves agents when absent.
+    #[command(subcommand)]
+    pub(crate) command: Option<Command>,
+}
+
+/// Operator actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+pub(crate) enum Command {
+    /// Check the configuration and show what each speed level costs on this
+    /// server.
+    Check,
+    /// Measure the speed at every number of running requests until GPU
+    /// memory is full, and save the table the service works with. Stop the
+    /// service first; no other requests may run.
+    Benchmark {
+        /// Run once, or three times and keep the medians.
+        #[arg(long, value_enum, default_value_t = Runs::One)]
+        runs: Runs,
+    },
+}
+
+/// How often the benchmark runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub(crate) enum Runs {
+    /// A single run.
+    #[value(name = "1")]
+    One,
+    /// The median of three runs.
+    #[value(name = "3")]
+    Three,
+}
+
+impl From<Runs> for u32 {
+    fn from(runs: Runs) -> Self {
+        match runs {
+            Runs::One => 1,
+            Runs::Three => 3,
+        }
+    }
 }
 
 /// How much to log, from least to most.
@@ -77,6 +117,17 @@ mod tests {
             let cli = Cli::try_parse_from(args).expect("parses");
             assert_eq!(cli.config, PathBuf::from("/tmp/tm.toml"));
         }
+    }
+
+    #[test]
+    fn serves_without_a_command() {
+        let command = |args: &[&str]| Cli::try_parse_from(args).expect("parses").command;
+        assert_eq!(command(&["tokenmeter"]), None);
+        assert_eq!(command(&["tokenmeter", "check"]), Some(Command::Check));
+        assert_eq!(
+            command(&["tokenmeter", "benchmark", "--runs", "3"]),
+            Some(Command::Benchmark { runs: Runs::Three })
+        );
     }
 
     // The default and the environment variable are covered by the process

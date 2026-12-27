@@ -81,6 +81,110 @@ fn loads_spec_section_2_cp_example() {
     );
 }
 
+// The scheduler plan's example: level 50 from the group, 75 for Talya.
+#[test]
+fn a_users_speed_level_is_the_higher_of_group_and_member() {
+    let root = tree(&[
+        (
+            "cp/config.yaml",
+            "priority: 5\npromised_tps: 30\nspeed_level: 50\n",
+        ),
+        (
+            "cp/alon.yaml",
+            "name: alon\npriority: 2\nassured_requests: 2\n",
+        ),
+        ("cp/low.yaml", "name: low\npriority: 1\nspeed_level: 10\n"),
+        (
+            "cp/talya.yaml",
+            "name: talya\npriority: 5\nspeed_level: 75\n",
+        ),
+        ("free/config.yaml", &group(10)),
+        ("free/m.yaml", "name: plain\npriority: 1\n"),
+        ("free/n.yaml", "name: own\npriority: 1\nspeed_level: 40\n"),
+    ]);
+    let policy = Policy::load(root.path()).expect("valid");
+    let level_and_assured = |name| {
+        let (group, member) = policy.lookup(name).expect("known");
+        (
+            group.speed_level_of(member).get(),
+            member.assured_requests().get(),
+        )
+    };
+    assert_eq!(level_and_assured("alon"), (50, 2));
+    assert_eq!(level_and_assured("low"), (50, 1), "cannot lower the group");
+    assert_eq!(level_and_assured("talya"), (75, 1));
+    assert_eq!(level_and_assured("plain"), (0, 1));
+    assert_eq!(level_and_assured("own"), (40, 1), "without a group level");
+}
+
+#[test]
+fn rejects_speed_level_in_a_group_without_a_promise() {
+    let (root, err) = load_err(&[
+        (
+            "a/config.yaml",
+            "priority: 1\npromised_tps: 0\nspeed_level: 50\n",
+        ),
+        ("a/m.yaml", MEMBER_A),
+    ]);
+    assert!(
+        matches!(&err, PolicyError::SpeedLevelWithoutPromise { path } if *path == root.path().join("a/config.yaml")),
+        "{err:?}"
+    );
+    let (root, err) = load_err(&[
+        ("a/config.yaml", &group(0)),
+        ("a/m.yaml", "name: user-a\npriority: 1\nspeed_level: 1\n"),
+    ]);
+    assert!(
+        matches!(&err, PolicyError::SpeedLevelWithoutPromise { path } if *path == root.path().join("a/m.yaml")),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn accepts_speed_level_0_in_a_group_without_a_promise() {
+    let root = tree(&[
+        (
+            "a/config.yaml",
+            "priority: 1\npromised_tps: 0\nspeed_level: 0\n",
+        ),
+        ("a/m.yaml", MEMBER_A),
+    ]);
+    assert!(Policy::load(root.path()).is_ok(), "0 is no speed promise");
+}
+
+#[test]
+fn rejects_out_of_range_speed_level_and_assured_requests() {
+    let (root, err) = load_err(&[
+        (
+            "a/config.yaml",
+            "priority: 1\npromised_tps: 30\nspeed_level: 101\n",
+        ),
+        ("a/m.yaml", MEMBER_A),
+    ]);
+    assert_parse_error(&err, &root.path().join("a/config.yaml"));
+    let (root, err) = load_err(&[
+        ("a/config.yaml", GROUP_30),
+        (
+            "a/m.yaml",
+            "name: user-a\npriority: 1\nassured_requests: 0\n",
+        ),
+    ]);
+    assert_parse_error(&err, &root.path().join("a/m.yaml"));
+}
+
+// It belongs to the user, not to the group.
+#[test]
+fn rejects_assured_requests_in_the_group_file() {
+    let (root, err) = load_err(&[
+        (
+            "a/config.yaml",
+            "priority: 1\npromised_tps: 30\nassured_requests: 2\n",
+        ),
+        ("a/m.yaml", MEMBER_A),
+    ]);
+    assert_parse_error(&err, &root.path().join("a/config.yaml"));
+}
+
 #[test]
 fn accepts_promises_totalling_less_than_100() {
     let root = tree(&[
