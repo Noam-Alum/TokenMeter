@@ -1396,7 +1396,6 @@ dependencies = [
  "notify",
  "ring",
  "rustls-pki-types",
- "serde",
  "tempfile",
  "thiserror",
  "tokenmeter-config",

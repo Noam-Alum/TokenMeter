@@ -44,10 +44,6 @@ fn write_config(dir: &Path, port: u16) -> PathBuf {
 listen = "127.0.0.1:{port}"
 
 {KERBEROS_SECTION}
-[ldap]
-host = "dc.example.test"
-password = "ldap-secret-value"
-
 [vllm]
 host = "http://vllm.example.test:8000"
 token = "vllm-secret-value"
@@ -128,6 +124,51 @@ fn missing_keytab_or_tls_credentials_stop_startup() {
 }
 
 #[test]
+fn occupied_port_is_reported_with_its_address() {
+    let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
+    let address = taken.local_addr().expect("address");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = write_config(dir.path(), address.port());
+    write_test_keytab(dir.path());
+    write_test_certificate(dir.path());
+    let output = run(&config, &[]);
+    assert!(!output.status.success());
+    let logs = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        logs.contains(&format!("cannot listen on {address}")),
+        "{logs}"
+    );
+    assert!(!logs.contains("gateway listening"), "{logs}");
+}
+
+#[test]
+fn requests_without_a_valid_kerberos_token_are_rejected() {
+    let service = Running::start(&["--log-level", "debug"], &[]);
+    for authorization in [
+        None,
+        Some("Basic YWJj"),
+        Some("Negotiate !!!"),
+        Some("Negotiate YWJj"),
+    ] {
+        let response = service.request(authorization).to_ascii_lowercase();
+        assert!(response.starts_with("http/1.1 401"), "{response}");
+        assert!(
+            response.contains("www-authenticate: negotiate"),
+            "{response}"
+        );
+    }
+    let logs = service.stop();
+    assert!(
+        logs.contains("Kerberos authentication rejected by GSSAPI"),
+        "{logs}"
+    );
+    assert!(
+        !logs.contains("Kerberos authentication succeeded"),
+        "{logs}"
+    );
+}
+
+#[test]
 fn invalid_policy_exits_with_config_status() {
     let dir = tempfile::tempdir().expect("temp dir");
     let config = write_config(dir.path(), 1);
@@ -154,7 +195,6 @@ fn logs_never_contain_secrets() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(!logs.contains("ldap-secret-value"), "{logs}");
     assert!(!logs.contains("vllm-secret-value"), "{logs}");
 }
 
@@ -175,6 +215,14 @@ fn write_test_keytab(dir: &Path) -> PathBuf {
     file
 }
 
+/// Writes the self-signed certificate and key named in [`KERBEROS_SECTION`].
+fn write_test_certificate(dir: &Path) {
+    let cert = include_bytes!("fixtures/kerberos/server.crt");
+    let key = include_bytes!("fixtures/kerberos/test-private-key.pem");
+    fs::write(dir.join("server.crt"), cert).expect("write certificate");
+    fs::write(dir.join("server.key"), key).expect("write key");
+}
+
 impl Running {
     /// Starts the service with a valid config and waits until it listens.
     fn start(args: &[&str], envs: &[(&str, &str)]) -> Self {
@@ -186,16 +234,7 @@ impl Running {
         let dir = tempfile::tempdir().expect("temp dir");
         let config = write_config(dir.path(), port);
         let keytab = write_test_keytab(dir.path());
-        fs::write(
-            dir.path().join("server.crt"),
-            include_bytes!("fixtures/kerberos/server.crt"),
-        )
-        .unwrap();
-        fs::write(
-            dir.path().join("server.key"),
-            include_bytes!("fixtures/kerberos/test-private-key.pem"),
-        )
-        .unwrap();
+        write_test_certificate(dir.path());
         let child = Command::new(BIN)
             .env_remove(LOG_ENV)
             .env_remove(JOURNAL_ENV)
@@ -218,7 +257,23 @@ impl Running {
         running
     }
 
-    /// The lab tests HTTP behavior over TLS. Here we verify process liveness.
+    /// Sends an HTTPS request with `curl` and returns the response headers.
+    fn request(&self, authorization: Option<&str>) -> String {
+        let mut curl = Command::new("curl");
+        curl.args(["--silent", "--show-error", "--insecure", "--http1.1"])
+            .args(["--max-time", "10", "--output", "/dev/null"])
+            .args(["--dump-header", "-"]);
+        if let Some(value) = authorization {
+            curl.arg("--header").arg(format!("Authorization: {value}"));
+        }
+        let output = curl
+            .arg(format!("https://127.0.0.1:{}/v1/models", self.port))
+            .output()
+            .expect("run curl");
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).expect("headers are UTF-8")
+    }
+
     fn assert_listening(&self) {
         TcpStream::connect((Ipv4Addr::LOCALHOST, self.port)).expect("gateway is still listening");
     }
@@ -257,10 +312,7 @@ fn logs_for(args: &[&str], envs: &[(&str, &str)]) -> String {
 fn default_level_is_info() {
     let logs = logs_for(&[], &[]);
     assert!(logs.contains(STARTUP_INFO), "{logs}");
-    assert!(
-        logs.contains("gateway listening with Kerberos over HTTPS"),
-        "{logs}"
-    );
+    assert!(logs.contains("gateway listening on 127.0.0.1:"), "{logs}");
     assert!(!logs.contains(STARTUP_DEBUG), "{logs}");
 }
 

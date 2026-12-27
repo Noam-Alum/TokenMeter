@@ -10,7 +10,7 @@ use std::sync::Arc;
 use clap::Parser;
 use std::time::Duration;
 
-use tokenmeter::{ActivePolicy, active_policy, kerberos};
+use tokenmeter::{ActivePolicy, active_policy, gateway};
 use tokenmeter_config::Settings;
 use tracing::level_filters::LevelFilter;
 
@@ -71,7 +71,7 @@ async fn run(settings: &Settings, policy: Arc<ActivePolicy>) -> io::Result<()> {
     }
     reload_on_sighup(policy);
 
-    kerberos::serve(
+    gateway::serve(
         settings.server.listen,
         &settings.server.kerberos,
         shutdown_signal(),

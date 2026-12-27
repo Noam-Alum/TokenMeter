@@ -1,31 +1,22 @@
-//! Kerberos HTTP Negotiate authentication for the Linux gateway.
+//! Kerberos HTTP Negotiate authentication of gateway connections.
 //!
 //! Uses the system GSSAPI and the externally configured service keytab.
 //! Contexts belong to individual HTTP/1 connections, never to source IPs.
 
-use std::convert::Infallible;
-use std::future::Future;
+use std::fmt;
 use std::io;
-use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::middleware::{self, Next};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::{Extension, Json, Router, routing::get};
-use axum_server::tls_rustls::RustlsConfig;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use libgssapi::context::{CtxFlags, SecurityContext, ServerCtx};
 use libgssapi::credential::{Cred, CredUsage};
 use libgssapi::name::Name;
 use libgssapi::oid::{GSS_MECH_KRB5, GSS_MECH_SPNEGO, GSS_NT_KRB5_PRINCIPAL, OidSet};
-use serde::Serialize;
-use tokenmeter_config::KerberosSettings;
-use tower::service_fn;
-
-use crate::{gateway, tls_channel_binding};
 
 const MAX_ENCODED_TOKEN: usize = 64 * 1024;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -33,9 +24,20 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const CHANNEL_BOUND: CtxFlags = CtxFlags::from_bits_retain(0x800);
 
 /// Identity returned by a completed, validated Kerberos context.
-#[derive(Clone, Serialize)]
-struct Principal {
-    principal: String,
+#[derive(Clone, Debug)]
+pub(crate) struct Principal(String);
+
+#[cfg(test)]
+impl Principal {
+    pub(crate) fn new(name: &str) -> Self {
+        Self(name.to_owned())
+    }
+}
+
+impl fmt::Display for Principal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
 }
 
 struct Pending {
@@ -45,7 +47,7 @@ struct Pending {
 
 /// One pending handshake per HTTP/1 connection; dropped on disconnect.
 #[derive(Clone)]
-struct ConnectionAuth {
+pub(crate) struct ConnectionAuth {
     credential: Cred,
     channel_binding: Arc<[u8]>,
     require_channel_binding: bool,
@@ -70,6 +72,21 @@ enum AuthError {
 }
 
 impl ConnectionAuth {
+    /// Creates fresh handshake state. Call once per accepted connection:
+    /// sharing it would let clients continue each other's handshakes.
+    pub(crate) fn new(
+        credential: Cred,
+        channel_binding: Arc<[u8]>,
+        require_channel_binding: bool,
+    ) -> Self {
+        Self {
+            credential,
+            channel_binding,
+            require_channel_binding,
+            pending: Arc::new(Mutex::new(None)),
+        }
+    }
+
     fn step(&self, token: Option<Vec<u8>>) -> Result<AuthStep, AuthError> {
         let mut slot = self.pending.lock().map_err(|_| AuthError::Internal)?;
         // Take before validation: every error drops the incomplete context.
@@ -114,7 +131,7 @@ impl ConnectionAuth {
         let principal = String::from_utf8(name.to_vec()).map_err(|_| AuthError::Invalid)?;
         // A completed context never authenticates a later request implicitly.
         Ok(AuthStep {
-            principal: Some(Principal { principal }),
+            principal: Some(Principal(principal)),
             reply,
         })
     }
@@ -152,7 +169,9 @@ fn challenge(reply: Option<HeaderValue>) -> Response {
     response
 }
 
-async fn authenticate(
+/// Middleware that lets a request through only with a valid Kerberos token,
+/// and attaches the verified [`Principal`] to it.
+pub(crate) async fn authenticate(
     State(auth): State<ConnectionAuth>,
     mut request: Request,
     next: Next,
@@ -198,75 +217,8 @@ async fn authenticate(
     }
 }
 
-async fn whoami(Extension(principal): Extension<Principal>) -> Json<Principal> {
-    Json(principal)
-}
-
-/// Serves the existing gateway and `/whoami` behind Kerberos over HTTPS.
-///
-/// `KRB5_KTNAME` and `KRB5_CONFIG` must be configured before process startup.
-/// HTTP/1 is required so continuation messages have an unambiguous connection
-/// context. Clients authenticate each request; there is no login/session cookie.
-/// Disconnects drop pending contexts, and each handshake has a 30-second limit.
-/// Shutdown gives active connections ten seconds to finish.
-///
-/// # Errors
-///
-/// Returns an error if the service credential, TLS files, or listener cannot be
-/// initialized, or if serving fails. Authentication failures are HTTP 401s.
-pub async fn serve(
-    address: SocketAddr,
-    settings: &KerberosSettings,
-    shutdown: impl Future<Output = ()> + Send + 'static,
-) -> io::Result<()> {
-    // Validate credentials and TLS before opening the listener.
-    tracing::debug!("loading Kerberos credentials and TLS configuration");
-    let credential =
-        acquire_service_credential(settings.service_principal.as_str()).map_err(|err| {
-            io::Error::other(format!("cannot acquire Kerberos service credential: {err}"))
-        })?;
-    let (tls, channel_binding) = load_tls_config(settings).await.map_err(|err| {
-        io::Error::new(
-            err.kind(),
-            format!("cannot load gateway TLS configuration: {err}"),
-        )
-    })?;
-
-    // axum-server calls this factory once per accepted connection. Sharing a
-    // router here would also share pending Kerberos handshakes between clients.
-    let require_channel_binding = settings.require_channel_binding;
-    let make_service = service_fn(move |_: SocketAddr| {
-        let router = router_for_connection(
-            credential.clone(),
-            Arc::clone(&channel_binding),
-            require_channel_binding,
-        );
-        async move { Ok::<Router, Infallible>(router) }
-    });
-
-    // The shutdown signal starts a bounded drain of active connections.
-    let handle = axum_server::Handle::new();
-    let shutdown_handle = handle.clone();
-    let shutdown_task = tokio::spawn(async move {
-        shutdown.await;
-        shutdown_handle.graceful_shutdown(Some(Duration::from_secs(10)));
-    });
-
-    tracing::info!(%address, "gateway listening with Kerberos over HTTPS");
-    let result = axum_server::bind_rustls(address, tls)
-        .http1_only()
-        .handle(handle)
-        .serve(make_service)
-        .await;
-
-    // Serving can fail before a shutdown signal arrives. Do not leave its
-    // signal-listener task running after this function returns.
-    shutdown_task.abort();
-    result
-}
-
 /// Acquires the configured service identity from the system-selected keytab.
-fn acquire_service_credential(service_principal: &str) -> io::Result<Cred> {
+pub(crate) fn acquire_service_credential(service_principal: &str) -> io::Result<Cred> {
     let name = Name::new(service_principal.as_bytes(), Some(GSS_NT_KRB5_PRINCIPAL))
         .map_err(io::Error::other)?;
 
@@ -275,44 +227,6 @@ fn acquire_service_credential(service_principal: &str) -> io::Result<Cred> {
     let mut mechanisms = OidSet::singleton(GSS_MECH_KRB5).map_err(io::Error::other)?;
     mechanisms.add(GSS_MECH_SPNEGO).map_err(io::Error::other)?;
     Cred::acquire(Some(&name), None, CredUsage::Accept, Some(&mechanisms)).map_err(io::Error::other)
-}
-
-/// Loads the HTTPS certificate and key, advertising only HTTP/1.1 via ALPN.
-async fn load_tls_config(settings: &KerberosSettings) -> io::Result<(RustlsConfig, Arc<[u8]>)> {
-    let cert = tokio::fs::read(&settings.certificate).await?;
-    let key = tokio::fs::read(&settings.private_key).await?;
-    // Derive the binding from the same certificate bytes used by rustls.
-    let binding = tls_channel_binding::from_pem(&cert)?;
-    let tls = RustlsConfig::from_pem(cert, key).await?;
-
-    // Multi-round authentication belongs to one connection. Disabling HTTP/2
-    // avoids multiplexing independent handshakes on that connection.
-    let mut tls_config = (*tls.get_inner()).clone();
-    tls_config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok((
-        RustlsConfig::from_config(Arc::new(tls_config)),
-        binding.into(),
-    ))
-}
-
-/// Builds the protected routes with fresh authentication state for one connection.
-fn router_for_connection(
-    credential: Cred,
-    channel_binding: Arc<[u8]>,
-    require_channel_binding: bool,
-) -> Router {
-    // Only requests on this connection share the pending handshake.
-    let auth = ConnectionAuth {
-        credential,
-        channel_binding,
-        require_channel_binding,
-        pending: Arc::new(Mutex::new(None)),
-    };
-
-    gateway::router()
-        .route("/whoami", get(whoami))
-        // Protect both /whoami and the existing inference fallback.
-        .layer(middleware::from_fn_with_state(auth, authenticate))
 }
 
 #[cfg(test)]

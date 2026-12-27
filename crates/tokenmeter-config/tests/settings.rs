@@ -43,9 +43,6 @@ fn assert_rejected(from: &str, to: &str, mentions: &str) {
 fn loads_fixture() {
     let settings = Settings::load(fixture_config()).expect("fixture is valid");
     assert_eq!(settings.server.listen.to_string(), "127.0.0.1:8000");
-    let ldap = settings.ldap.expect("legacy LDAP settings still load");
-    assert_eq!(ldap.host.as_str(), "dc.example.test");
-    assert_eq!(ldap.password.expose_secret(), "ldap-secret-value");
     assert_eq!(
         settings.vllm.host.as_url().as_str(),
         "http://vllm.example.test:8000/"
@@ -58,7 +55,7 @@ fn loads_fixture() {
 
 #[test]
 fn kerberos_requires_tls_paths_and_resolves_them_against_config() {
-    let (_dir, path, result) = load_modified("[ldap]", "[ldap]");
+    let (_dir, path, result) = load_modified("[vllm]", "[vllm]");
     let kerberos = result.expect("valid config").server.kerberos;
     let base = path.parent().unwrap();
     assert_eq!(kerberos.certificate, base.join("tls/server.crt"));
@@ -96,7 +93,6 @@ fn keeps_absolute_groups_path() {
 fn debug_output_hides_secrets() {
     let settings = Settings::load(fixture_config()).expect("fixture is valid");
     let debug = format!("{settings:?}");
-    assert!(!debug.contains("ldap-secret-value"), "{debug}");
     assert!(!debug.contains("vllm-secret-value"), "{debug}");
 }
 
@@ -130,7 +126,11 @@ fn rejects_invalid_listen_address() {
 
 #[test]
 fn rejects_empty_host() {
-    assert_rejected("host = \"dc.example.test\"", "host = \" \"", "host");
+    assert_rejected(
+        "host = \"http://vllm.example.test:8000\"",
+        "host = \"\"",
+        "host",
+    );
 }
 
 #[test]

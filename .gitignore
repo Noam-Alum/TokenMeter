@@ -32,9 +32,7 @@ rustc-ice-*.txt
 # macOS Finder metadata
 .DS_Store
 
-# Generated authentication credentials and local lab state
+# Authentication credentials
 *.keytab
 *.ccache
 *.key
-/lab/kerberos/generated/
-__pycache__/

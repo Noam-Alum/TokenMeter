@@ -13,15 +13,13 @@ use crate::{HttpUrl, NonEmptyString};
 
 /// Global TokenMeter settings from `config.toml`.
 ///
-/// `Debug` output never contains the LDAP password or the vLLM token.
+/// `Debug` output never contains the vLLM token.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct Settings {
     /// Where the gateway accepts agent requests.
     pub server: ServerSettings,
-    /// Legacy directory settings accepted for compatibility with existing files.
-    pub ldap: Option<LdapSettings>,
     /// vLLM endpoint.
     pub vllm: VllmSettings,
     /// Throughput measurement probe.
@@ -56,17 +54,6 @@ pub struct KerberosSettings {
     /// Require clients to prove the Kerberos exchange is bound to the TLS certificate.
     #[serde(default)]
     pub require_channel_binding: bool,
-}
-
-/// `[ldap]`
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[non_exhaustive]
-pub struct LdapSettings {
-    /// Domain Controller host.
-    pub host: NonEmptyString,
-    /// Bind password; never logged.
-    pub password: SecretString,
 }
 
 /// `[vllm]`
@@ -167,7 +154,7 @@ impl Settings {
     ///
     /// Returns a [`SettingsError`] naming `path` when the file cannot be
     /// read, is not valid TOML, has unknown keys, misses a field, or has a
-    /// value of the wrong type, an empty LDAP host or prompt, a vLLM host
+    /// value of the wrong type, an empty prompt, a vLLM host
     /// that is not an http(s) base URL, a zero
     /// `max_tokens` or `measure_secs`, or a `listen` that is not an
     /// `address:port`.

@@ -17,7 +17,6 @@ libgssapi.workspace = true
 notify.workspace = true
 ring.workspace = true
 rustls-pki-types.workspace = true
-serde.workspace = true
 thiserror.workspace = true
 tokenmeter-config.workspace = true
 tokio = { workspace = true, features = ["fs"] }

@@ -23,6 +23,8 @@ BuildRequires:  rust-toolset >= 1.85
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  krb5-devel
 BuildRequires:  clang-devel
+# The tests send HTTPS requests with curl.
+BuildRequires:  /usr/bin/curl
 Requires:       krb5-libs
 Requires:       logrotate
 # Writes /var/log/tokenmeter/tokenmeter.log from the journal.

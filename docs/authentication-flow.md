@@ -109,8 +109,9 @@ sequenceDiagram
 6. After authentication succeeds, the gateway obtains the authenticated principal,
    such as `alice@COMPANY.LOCAL`.
 7. The gateway passes the authenticated principal to the protected route.
-   `/whoami` reports that principal. Use the full principal as the member's YAML
-   `name`. The inference route returns `503` while forwarding is under development.
+   Use the full principal as the member's YAML `name`. At the `debug` log level,
+   each authenticated request is logged with its principal. The inference route
+   returns `503` while forwarding is under development.
 
 Authentication libraries manage ticket reuse and token exchanges. The application
 must not implement ticket validation itself or treat a decoded token or a
@@ -121,7 +122,7 @@ client-supplied username as proof of identity.
 - Supply `[server.kerberos]` with the service principal, TLS certificate, and TLS
   private key. TokenMeter exits before binding if Kerberos credentials or TLS
   configuration cannot be loaded. See the [AD deployment runbook](active-directory.md)
-  for service provisioning, Kubernetes configuration, and Windows/Linux checks.
+  for service provisioning, installation, and Windows/Linux checks.
 - Register the gateway's SPN on the AD account representing the service. Ensure
   the SPN is unique and matches the hostname clients use.
 - Provision a matching service keytab on the Linux gateway and restrict access

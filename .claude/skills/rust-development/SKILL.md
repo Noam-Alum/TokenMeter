@@ -79,10 +79,9 @@ code is written, tested and shipped.
 - Keep test fixtures (sample `groups/` trees, test Kerberos keys, mock vLLM
   responses) in one test corpus under `tests/` or the owning crate. Do not
   copy them during compilation or ship them in the binary, RPM or image.
-- The official container builds the release binary with locked Cargo dependencies
-  and copies it into a slim runtime with the system GSSAPI libraries. The RPM
-  ships the binary, the systemd unit and a default config directory for host
-  installs. Keep test fixtures out of both installed artifacts.
+- The RPM ships the binary, the systemd unit and a default config directory;
+  nothing test-only. The Docker image installs that RPM rather than copying
+  a separately built binary, so both artifacts contain the same build.
 
 ## Write tests that prove behavior
 

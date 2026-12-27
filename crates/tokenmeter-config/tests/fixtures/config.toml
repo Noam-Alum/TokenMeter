@@ -6,10 +6,6 @@ service_principal = "HTTP/gateway.example.test@EXAMPLE.TEST"
 certificate = "tls/server.crt"
 private_key = "tls/server.key"
 
-[ldap]
-host = "dc.example.test"
-password = "ldap-secret-value"
-
 [vllm]
 host = "http://vllm.example.test:8000"
 token = "vllm-secret-value"
