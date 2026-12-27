@@ -21,12 +21,12 @@ fn tree(files: &[(&str, &str)]) -> TempDir {
     root
 }
 
-const GROUP_30: &str = "priority: 5\npromised_tps: 30\n";
+const GROUP_30: &str = "priority: 5\nslot_quota: '30%'\n";
 const MEMBER_A: &str = "name: user-a\npriority: 1\n";
 const MEMBER_B: &str = "name: user-b\npriority: 1\n";
 
-fn group(promised_tps: u32) -> String {
-    format!("priority: 1\npromised_tps: {promised_tps}\n")
+fn group(slot_quota: &str) -> String {
+    format!("priority: 1\nslot_quota: '{slot_quota}'\n")
 }
 
 fn load_err(files: &[(&str, &str)]) -> (TempDir, PolicyError) {
@@ -59,7 +59,7 @@ fn loads_spec_section_2_cp_example() {
     };
     assert_eq!(cp.name(), "cp");
     assert_eq!(cp.priority(), 5);
-    assert_eq!(cp.promised_tps().get(), 30);
+    assert_eq!(cp.slot_quota().to_string(), "30%");
     assert!(!cp.is_out_of_band());
 
     let members: Vec<_> = cp
@@ -82,22 +82,22 @@ fn loads_spec_section_2_cp_example() {
 }
 
 #[test]
-fn accepts_promises_totalling_less_than_100() {
+fn accepts_quotas_totalling_less_than_100() {
     let root = tree(&[
-        ("a/config.yaml", &group(40)),
+        ("a/config.yaml", &group("40%")),
         ("a/m.yaml", MEMBER_A),
-        ("b/config.yaml", &group(59)),
+        ("b/config.yaml", &group("59%")),
         ("b/m.yaml", MEMBER_B),
     ]);
     assert_eq!(Policy::load(root.path()).expect("valid").groups().len(), 2);
 }
 
 #[test]
-fn accepts_promises_totalling_exactly_100() {
+fn accepts_quotas_totalling_exactly_100() {
     let root = tree(&[
-        ("a/config.yaml", &group(70)),
+        ("a/config.yaml", &group("70%")),
         ("a/m.yaml", MEMBER_A),
-        ("b/config.yaml", &group(30)),
+        ("b/config.yaml", &group("30%")),
         ("b/m.yaml", MEMBER_B),
     ]);
     assert!(Policy::load(root.path()).is_ok());
@@ -106,9 +106,9 @@ fn accepts_promises_totalling_exactly_100() {
 #[test]
 fn accepts_all_out_of_band_groups_and_zero_priorities() {
     let root = tree(&[
-        ("a/config.yaml", "priority: 0\npromised_tps: 0\n"),
+        ("a/config.yaml", "priority: 0\nslot_quota: '0%'\n"),
         ("a/m.yaml", "name: user-a\npriority: 0\n"),
-        ("b/config.yaml", "priority: 0\npromised_tps: 0\n"),
+        ("b/config.yaml", "priority: 0\nslot_quota: '0%'\n"),
         ("b/m.yaml", "name: user-b\npriority: 0\n"),
     ]);
     let policy = Policy::load(root.path()).expect("valid");
@@ -137,35 +137,55 @@ fn ignores_stray_files_and_directories() {
 }
 
 #[test]
-fn rejects_promises_totalling_more_than_100() {
+fn rejects_quotas_totalling_more_than_100() {
     let (_root, err) = load_err(&[
-        ("a/config.yaml", &group(70)),
+        ("a/config.yaml", &group("70%")),
         ("a/m.yaml", MEMBER_A),
-        ("b/config.yaml", &group(31)),
+        ("b/config.yaml", &group("30.01%")),
         ("b/m.yaml", MEMBER_B),
-        ("c/config.yaml", &group(0)),
+        ("c/config.yaml", &group("0%")),
         ("c/m.yaml", "name: user-c\npriority: 1\n"),
     ]);
     match err {
-        PolicyError::PromisesExceed { total, groups } => {
-            assert_eq!(total, 101);
+        PolicyError::QuotasExceed {
+            total_hundredths,
+            groups,
+        } => {
+            assert_eq!(total_hundredths, 10_001);
             assert_eq!(groups, ["a", "b"]);
         }
-        other => panic!("expected PromisesExceed, got {other:?}"),
+        other => panic!("expected QuotasExceed, got {other:?}"),
     }
 }
 
 #[test]
-fn rejects_single_promise_above_100() {
-    let (root, err) = load_err(&[("a/config.yaml", &group(101)), ("a/m.yaml", MEMBER_A)]);
-    assert_parse_error(&err, &root.path().join("a/config.yaml"));
+fn accepts_fractional_quotas_totalling_exactly_100() {
+    let root = tree(&[
+        ("a/config.yaml", &group("33.3%")),
+        ("a/m.yaml", MEMBER_A),
+        ("b/config.yaml", &group("66.7%")),
+        ("b/m.yaml", MEMBER_B),
+    ]);
+    assert!(Policy::load(root.path()).is_ok());
+}
+
+#[test]
+fn rejects_invalid_quotas() {
+    for value in [
+        "30", "30.5", "\"30\"", "'101%'", "'-1%'", "'-'", "''", "[30]",
+    ] {
+        let config = format!("priority: 1\nslot_quota: {value}\n");
+        let (root, err) = load_err(&[("a/config.yaml", &config), ("a/m.yaml", MEMBER_A)]);
+        assert_parse_error(&err, &root.path().join("a/config.yaml"));
+        assert!(err.to_string().contains("slot_quota"), "{value}: {err}");
+    }
 }
 
 #[test]
 fn rejects_missing_group_field() {
     let (root, err) = load_err(&[("a/config.yaml", "priority: 1\n"), ("a/m.yaml", MEMBER_A)]);
     assert_parse_error(&err, &root.path().join("a/config.yaml"));
-    assert!(err.to_string().contains("promised_tps"), "{err}");
+    assert!(err.to_string().contains("slot_quota"), "{err}");
 }
 
 #[test]
@@ -188,7 +208,7 @@ fn rejects_unknown_key() {
 #[test]
 fn rejects_wrong_type() {
     let (root, err) = load_err(&[
-        ("a/config.yaml", "priority: high\npromised_tps: 30\n"),
+        ("a/config.yaml", "priority: high\nslot_quota: '30%'\n"),
         ("a/m.yaml", MEMBER_A),
     ]);
     assert_parse_error(&err, &root.path().join("a/config.yaml"));
@@ -215,9 +235,9 @@ fn rejects_empty_member_name() {
 #[test]
 fn rejects_member_in_two_groups() {
     let (root, err) = load_err(&[
-        ("a/config.yaml", &group(10)),
+        ("a/config.yaml", &group("10%")),
         ("a/x.yaml", MEMBER_A),
-        ("b/config.yaml", &group(10)),
+        ("b/config.yaml", &group("10%")),
         ("b/y.yaml", MEMBER_A),
     ]);
     match err {

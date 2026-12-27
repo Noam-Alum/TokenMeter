@@ -45,12 +45,13 @@ code is written, tested and shipped.
   by the gateway and throughput measurement. Production implementations and
   test fakes implement the same trait; there is one code path above it.
 - Load configuration into typed `serde` structs, then validate only the
-  invariants types cannot express (promises totalling more than 100%,
+  invariants types cannot express (quotas totalling more than 100%,
   non-positive priorities, a member name in more than one group). Validate a
   whole policy before it becomes active; never activate a partially valid one.
   Do not revalidate bounds already guaranteed by a Rust integer type.
 - Keep units explicit in names and types: percentages vs. tokens per second
-  vs. slot counts. `promised_tps` is a percentage of endpoint throughput.
+  vs. slot counts. `slot_quota` is a promised percentage of all vLLM
+  slots, not a cap; `"0%"` means out-of-band.
 - Keep public APIs intentional. Document error conditions, units, ownership,
   thread safety, and cancellation behavior where applicable.
 
