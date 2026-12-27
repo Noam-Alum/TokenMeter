@@ -23,7 +23,7 @@ fn cp_tree() -> TempDir {
     write(
         dir.path(),
         "cp/config.yaml",
-        "priority: 5\npromised_tps: 30\n",
+        "priority: 5\nslot_quota: '30%'\n",
     );
     write(dir.path(), "cp/alon.yaml", "name: ns1234354\npriority: 2\n");
     dir
@@ -61,12 +61,12 @@ fn invalid_change_keeps_the_previous_policy() {
     write(
         dir.path(),
         "cp/config.yaml",
-        "priority: 5\npromised_tps: 60\n",
+        "priority: 5\nslot_quota: '60%'\n",
     );
     write(
         dir.path(),
         "other/config.yaml",
-        "priority: 1\npromised_tps: 50\n",
+        "priority: 1\nslot_quota: '50%'\n",
     );
     write(dir.path(), "other/m.yaml", "name: user-b\npriority: 1\n");
     assert!(policy.reload().is_err());
@@ -114,7 +114,7 @@ async fn watcher_applies_edits_and_rejects_invalid_ones() {
     write(
         dir.path(),
         "eplan/config.yaml",
-        "priority: 1\npromised_tps: 0\n",
+        "priority: 1\nslot_quota: '0%'\n",
     );
     write(dir.path(), "eplan/b.yaml", "name: user-b\npriority: 1\n");
     assert!(eventually(|| policy.current().lookup("user-b").is_some()).await);

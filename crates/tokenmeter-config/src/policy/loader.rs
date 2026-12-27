@@ -18,7 +18,7 @@ const YAML_EXTENSION: &str = "yaml";
 #[serde(deny_unknown_fields)]
 struct GroupFile {
     priority: u32,
-    promised_tps: Percent,
+    slot_quota: Percent,
 }
 
 /// `groups/<group>/<label>.yaml`.
@@ -47,7 +47,7 @@ fn load_group(dir: PathBuf, config: &Path) -> Result<Group, PolicyError> {
     let name = utf8_name(&dir, dir.file_name())?;
     let GroupFile {
         priority,
-        promised_tps,
+        slot_quota,
     } = parse(config)?;
 
     let mut members = Vec::new();
@@ -64,7 +64,7 @@ fn load_group(dir: PathBuf, config: &Path) -> Result<Group, PolicyError> {
         name,
         dir,
         priority,
-        promised_tps,
+        slot_quota,
         members,
     })
 }

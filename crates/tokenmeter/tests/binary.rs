@@ -25,7 +25,7 @@ fn write_config(dir: &Path, port: u16) -> PathBuf {
     fs::create_dir_all(&groups).expect("create groups");
     fs::write(
         groups.join("config.yaml"),
-        "priority: 5\npromised_tps: 30\n",
+        "priority: 5\nslot_quota: '30%'\n",
     )
     .expect("write");
     fs::write(groups.join("alon.yaml"), "name: ns1234354\npriority: 2\n").expect("write");

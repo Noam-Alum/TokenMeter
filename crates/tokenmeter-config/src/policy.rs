@@ -29,7 +29,7 @@ pub struct Group {
     name: String,
     dir: PathBuf,
     priority: u32,
-    promised_tps: Percent,
+    slot_quota: Percent,
     members: Vec<Member>,
 }
 
@@ -53,7 +53,7 @@ impl Policy {
     ///
     /// Returns a [`PolicyError`] naming the offending file or directory when
     /// a file cannot be read or parsed, a group has no members, a member
-    /// name appears in more than one file, or group promises total more
+    /// name appears in more than one file, or slot quotas total more
     /// than 100%. No partial policy is ever returned.
     pub fn load(root: impl AsRef<Path>) -> Result<Self, PolicyError> {
         let groups = loader::load_groups(root.as_ref())?;
@@ -91,15 +91,15 @@ impl Group {
         self.priority
     }
 
-    /// Promised share of total endpoint throughput.
-    pub fn promised_tps(&self) -> Percent {
-        self.promised_tps
+    /// Promised share of all vLLM slots. Not a cap: a group may borrow more.
+    pub fn slot_quota(&self) -> Percent {
+        self.slot_quota
     }
 
-    /// Whether the group has no promise and only borrows leftovers
+    /// Whether the quota is 0%: no promised slots, only borrowed leftovers
     /// (spec section 3.3).
     pub fn is_out_of_band(&self) -> bool {
-        self.promised_tps.get() == 0
+        self.slot_quota.hundredths() == 0
     }
 
     /// Members, ordered by file name. Never empty.

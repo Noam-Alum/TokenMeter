@@ -37,13 +37,13 @@ pub(super) fn validate(groups: Vec<Group>) -> Result<Policy, PolicyError> {
     }
 
     // Spec section 2: totals above 100% are rejected; below 100% is allowed.
-    let total: u32 = groups
+    let total_hundredths: u32 = groups
         .iter()
-        .map(|group| u32::from(group.promised_tps.get()))
+        .map(|group| u32::from(group.slot_quota.hundredths()))
         .sum();
-    if total > u32::from(Percent::MAX) {
-        return Err(PolicyError::PromisesExceed {
-            total,
+    if total_hundredths > u32::from(Percent::MAX.hundredths()) {
+        return Err(PolicyError::QuotasExceed {
+            total_hundredths,
             groups: groups
                 .iter()
                 .filter(|group| !group.is_out_of_band())

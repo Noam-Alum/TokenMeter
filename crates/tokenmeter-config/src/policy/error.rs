@@ -1,6 +1,8 @@
 use std::io;
 use std::path::PathBuf;
 
+use crate::percent::format_hundredths;
+
 /// Why a `groups/` tree was rejected.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -53,12 +55,16 @@ pub enum PolicyError {
         second: PathBuf,
     },
 
-    /// Group promises add up to more than 100%.
-    #[error("group promises total {total}%, more than 100% (groups: {})", groups.join(", "))]
-    PromisesExceed {
-        /// Sum of every group's `promised_tps`.
-        total: u32,
-        /// Names of groups with a positive promise.
+    /// Slot quotas add up to more than 100%.
+    #[error(
+        "slot quotas total {}, more than 100% (groups: {})",
+        format_hundredths(*total_hundredths),
+        groups.join(", ")
+    )]
+    QuotasExceed {
+        /// Sum of every group's `slot_quota`, in hundredths of a percent.
+        total_hundredths: u32,
+        /// Names of groups with a positive quota.
         groups: Vec<String>,
     },
 }

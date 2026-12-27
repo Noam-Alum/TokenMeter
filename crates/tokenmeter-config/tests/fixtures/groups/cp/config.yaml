@@ -1,2 +1,2 @@
 priority: 5
-promised_tps: 30
+slot_quota: "30%"
