@@ -8,6 +8,8 @@ Type=simple
 User=tokenmeter
 Group=tokenmeter
 WorkingDirectory=/etc/tokenmeter/
+# Service keytab. /etc/sysconfig/tokenmeter can override it.
+Environment=KRB5_KTNAME=FILE:/etc/tokenmeter/gateway.keytab
 # TOKENMETER_LOG_LEVEL (error, warn, info, debug) is read from here.
 EnvironmentFile=-/etc/sysconfig/tokenmeter
 ExecStart=/usr/bin/tokenmeter --config /etc/tokenmeter/config.toml

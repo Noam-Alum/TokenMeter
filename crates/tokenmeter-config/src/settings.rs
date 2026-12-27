@@ -13,15 +13,13 @@ use crate::{HttpUrl, NonEmptyString};
 
 /// Global TokenMeter settings from `config.toml`.
 ///
-/// `Debug` output never contains the LDAP password or the vLLM token.
+/// `Debug` output never contains the vLLM token.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct Settings {
     /// Where the gateway accepts agent requests.
     pub server: ServerSettings,
-    /// Domain Controller connection.
-    pub ldap: LdapSettings,
     /// vLLM endpoint.
     pub vllm: VllmSettings,
     /// Throughput measurement probe.
@@ -37,17 +35,25 @@ pub struct Settings {
 pub struct ServerSettings {
     /// Address and port the gateway listens on.
     pub listen: SocketAddr,
+    /// Required Kerberos authentication over HTTPS. The service keytab is selected
+    /// externally with `KRB5_KTNAME`; no credentials are stored in this config.
+    pub kerberos: KerberosSettings,
 }
 
-/// `[ldap]`
+/// `[server.kerberos]`: authentication requires both HTTPS credential paths.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
-pub struct LdapSettings {
-    /// Domain Controller host.
-    pub host: NonEmptyString,
-    /// Bind password; never logged.
-    pub password: SecretString,
+pub struct KerberosSettings {
+    /// Full Kerberos principal, for example `HTTP/gateway.example.test@EXAMPLE.TEST`.
+    pub service_principal: NonEmptyString,
+    /// PEM certificate chain. Relative paths resolve against the config file.
+    pub certificate: PathBuf,
+    /// PEM private key. Relative paths resolve against the config file.
+    pub private_key: PathBuf,
+    /// Require clients to prove the Kerberos exchange is bound to the TLS certificate.
+    #[serde(default)]
+    pub require_channel_binding: bool,
 }
 
 /// `[vllm]`
@@ -148,7 +154,7 @@ impl Settings {
     ///
     /// Returns a [`SettingsError`] naming `path` when the file cannot be
     /// read, is not valid TOML, has unknown keys, misses a field, or has a
-    /// value of the wrong type, an empty LDAP host or prompt, a vLLM host
+    /// value of the wrong type, an empty prompt, a vLLM host
     /// that is not an http(s) base URL, a zero
     /// `max_tokens` or `measure_secs`, or a `listen` that is not an
     /// `address:port`.
@@ -183,6 +189,15 @@ impl Settings {
         if settings.groups.path.is_relative() {
             if let Some(base) = path.parent() {
                 settings.groups.path = base.join(&settings.groups.path);
+            }
+        }
+        if let Some(base) = path.parent() {
+            let kerberos = &mut settings.server.kerberos;
+            if kerberos.certificate.is_relative() {
+                kerberos.certificate = base.join(&kerberos.certificate);
+            }
+            if kerberos.private_key.is_relative() {
+                kerberos.private_key = base.join(&kerberos.private_key);
             }
         }
         Ok(settings)

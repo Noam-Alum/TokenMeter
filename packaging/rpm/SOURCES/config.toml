@@ -4,9 +4,14 @@
 # Address and port the gateway listens on
 listen = "0.0.0.0:8000"
 
-[ldap]
-host = "<LDAP_HOST>"
-password = "PASS"
+# Required Kerberos over HTTPS. Place the keytab for service_principal at
+# /etc/tokenmeter/gateway.keytab, owned by root:tokenmeter with mode 0640.
+[server.kerberos]
+service_principal = "HTTP/gateway.company.local@COMPANY.LOCAL"
+certificate = "/etc/tokenmeter/tls/server.crt"
+private_key = "/etc/tokenmeter/tls/server.key"
+# Enable after verifying that the Windows and Linux clients supply TLS channel binding.
+# require_channel_binding = true
 
 [vllm]
 # Base URL of the vLLM endpoint, including scheme and port

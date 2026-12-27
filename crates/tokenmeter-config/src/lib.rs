@@ -2,7 +2,7 @@
 //!
 //! Two inputs are loaded and fully validated before use:
 //!
-//! - [`Settings`]: the global `config.toml` (listen address, LDAP, vLLM,
+//! - [`Settings`]: the global `config.toml` (listen address, Kerberos, vLLM,
 //!   throughput probe, and where the group policy lives).
 //! - [`Policy`]: the `groups/` directory tree (spec section 2), one
 //!   subdirectory per group.
@@ -21,6 +21,6 @@ pub use non_empty::NonEmptyString;
 pub use percent::Percent;
 pub use policy::{Group, Member, Policy, PolicyError};
 pub use settings::{
-    GroupsSettings, LdapSettings, ProbeSettings, ServerSettings, Settings, SettingsError,
+    GroupsSettings, KerberosSettings, ProbeSettings, ServerSettings, Settings, SettingsError,
     TextPosition, VllmSettings,
 };

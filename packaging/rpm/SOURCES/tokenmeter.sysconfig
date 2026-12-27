@@ -3,3 +3,8 @@
 
 # Log level: error (only errors), warn, info (default) or debug (everything).
 TOKENMETER_LOG_LEVEL=info
+
+# Optional overrides. Defaults: the keytab at /etc/tokenmeter/gateway.keytab
+# and the system Kerberos config at /etc/krb5.conf.
+# KRB5_KTNAME=FILE:/path/to/other.keytab
+# KRB5_CONFIG=/path/to/krb5.conf

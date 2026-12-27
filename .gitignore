@@ -31,3 +31,8 @@ rustc-ice-*.txt
 
 # macOS Finder metadata
 .DS_Store
+
+# Authentication credentials
+*.keytab
+*.ccache
+*.key
