@@ -8,6 +8,10 @@ repository.workspace = true
 rust-version.workspace = true
 publish = false
 
+[features]
+# Only exposes fixture configuration. The implementation is cfg(test) in tokenmeter.
+test-providers = []
+
 [dependencies]
 secrecy.workspace = true
 serde.workspace = true

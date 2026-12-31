@@ -1,9 +1,4 @@
-//! HTTPS front door for agent requests.
-//!
-//! Every request must pass Kerberos authentication.
-//! Current stage: authenticated requests are logged with their verified
-//! principal and answered with `503 Service Unavailable`, because forwarding
-//! to vLLM is not implemented yet.
+//! HTTPS listener and provider-independent inference handlers.
 
 use std::convert::Infallible;
 use std::future::Future;
@@ -12,16 +7,17 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::http::{Method, StatusCode, Uri, header};
+use axum::extract::State;
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::{Extension, Router, middleware};
+use axum::{Router, middleware};
 use axum_server::tls_rustls::{self, RustlsConfig};
-use tokenmeter_config::KerberosSettings;
+use tokenmeter_config::{AuthSettings, ServerSettings, TlsSettings};
 use tokio::net::TcpListener;
 use tower::service_fn;
 
-use crate::kerberos::{self, ConnectionAuth, Principal};
-use crate::tls_channel_binding;
+use crate::ActivePolicy;
+use crate::auth::{self, AuthenticatedRequest, ConnectionAuth, Providers};
 
 /// How long active connections may take to finish after shutdown starts.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
@@ -31,52 +27,48 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 /// TokenMeter is meant to be invisible, so it names no internal component.
 const UNAVAILABLE_BODY: &str = r#"{"error":{"message":"The model is temporarily unavailable. Please try again later.","type":"service_unavailable","code":503}}"#;
 
-/// Serves the gateway over HTTPS on `address` until `shutdown` completes.
-///
-/// `KRB5_KTNAME` and `KRB5_CONFIG` must be configured before process startup.
-/// HTTP/1 is required so continuation messages have an unambiguous connection
-/// context. Clients authenticate each request; there is no login/session cookie.
-/// Disconnects drop pending contexts, and each handshake has a 30-second limit.
-/// Shutdown gives active connections ten seconds to finish.
+/// Serve authenticated requests until shutdown, then allow ten seconds to drain.
+/// The provider registry lives for the listener's lifetime. Only the group
+/// policy can be reloaded while the gateway is running.
 ///
 /// # Errors
 ///
-/// Returns an error if the service credential, TLS files, or listener cannot be
-/// initialized, or if serving fails. Authentication failures are HTTP 401s.
+/// Returns an error if TLS, a configured provider or the listener cannot
+/// initialize, or if the server fails.
 pub async fn serve(
-    address: SocketAddr,
-    settings: &KerberosSettings,
+    server: &ServerSettings,
+    auth: &AuthSettings,
+    policy: Arc<ActivePolicy>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
-    // Validate credentials and TLS before opening the listener.
-    tracing::debug!("loading Kerberos credentials and TLS configuration");
-    let credential = kerberos::acquire_service_credential(settings.service_principal.as_str())
-        .map_err(|err| {
-            io::Error::other(format!("cannot acquire Kerberos service credential: {err}"))
-        })?;
-    let (tls, channel_binding) = load_tls_config(settings).await.map_err(|err| {
+    tracing::debug!("loading TLS configuration and authentication providers");
+    let (tls, certificate) = load_tls_config(&server.tls).await.map_err(|err| {
         io::Error::new(
             err.kind(),
             format!("cannot load gateway TLS configuration: {err}"),
         )
     })?;
-
+    let providers = Providers::load(auth, &certificate)?;
+    let address = server.listen;
     let listener = TcpListener::bind(address)
         .await
         .map_err(|err| io::Error::new(err.kind(), format!("cannot listen on {address}: {err}")))?;
+    serve_listener(listener, tls, providers, policy, shutdown).await
+}
+
+async fn serve_listener(
+    listener: TcpListener,
+    tls: RustlsConfig,
+    providers: Providers,
+    policy: Arc<ActivePolicy>,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> io::Result<()> {
     let listen = listener.local_addr()?;
     tracing::info!(%listen, "gateway listening on {listen}");
 
-    // axum-server calls this factory once per accepted connection. Sharing a
-    // router here would also share pending Kerberos handshakes between clients.
-    let require_channel_binding = settings.require_channel_binding;
+    // One connection gets its own pending exchange, even behind a shared IP.
     let make_service = service_fn(move |_: SocketAddr| {
-        let auth = ConnectionAuth::new(
-            credential.clone(),
-            Arc::clone(&channel_binding),
-            require_channel_binding,
-        );
-        let router = router().layer(middleware::from_fn_with_state(auth, kerberos::authenticate));
+        let router = router(providers.connection(), Arc::clone(&policy));
         async move { Ok::<Router, Infallible>(router) }
     });
 
@@ -100,39 +92,36 @@ pub async fn serve(
     result
 }
 
-/// Loads the HTTPS certificate and key, advertising only HTTP/1.1 via ALPN.
-///
-/// Also returns the TLS channel binding clients may attach to their tokens.
-async fn load_tls_config(settings: &KerberosSettings) -> io::Result<(RustlsConfig, Arc<[u8]>)> {
+/// Return the same certificate bytes supplied to rustls for providers that
+/// bind to the TLS endpoint. HTTP/1.1 keeps multi-round exchanges sequential.
+async fn load_tls_config(settings: &TlsSettings) -> io::Result<(RustlsConfig, Vec<u8>)> {
     let cert = tokio::fs::read(&settings.certificate).await?;
     let key = tokio::fs::read(&settings.private_key).await?;
-    // Derive the binding from the same certificate bytes used by rustls.
-    let binding = tls_channel_binding::from_pem(&cert)?;
-    let tls = RustlsConfig::from_pem(cert, key).await?;
-
-    // Multi-round authentication belongs to one connection. Disabling HTTP/2
-    // avoids multiplexing independent handshakes on that connection.
+    let tls = RustlsConfig::from_pem(cert.clone(), key).await?;
     let mut tls_config = (*tls.get_inner()).clone();
     tls_config.alpn_protocols = vec![b"http/1.1".to_vec()];
-    Ok((
-        RustlsConfig::from_config(Arc::new(tls_config)),
-        binding.into(),
-    ))
+    Ok((RustlsConfig::from_config(Arc::new(tls_config)), cert))
 }
 
-/// Routes for authenticated requests. Every method and path is handled.
-fn router() -> Router {
-    Router::new().fallback(model_unavailable)
+fn router(auth: ConnectionAuth, policy: Arc<ActivePolicy>) -> Router {
+    Router::new()
+        .fallback(model_unavailable)
+        .with_state(policy)
+        .layer(middleware::from_fn_with_state(auth, auth::authenticate))
 }
 
 async fn model_unavailable(
-    Extension(principal): Extension<Principal>,
-    method: Method,
-    uri: Uri,
+    State(policy): State<Arc<ActivePolicy>>,
+    authenticated: AuthenticatedRequest,
 ) -> Response {
-    // Only the path: a query string may carry data that must not be logged.
-    let path = uri.path();
-    tracing::debug!("Kerberos authentication succeeded for {principal}: {method} {path}");
+    let (identity, request) = authenticated.into_parts();
+    let subject = identity.subject();
+    let current = policy.current();
+    let group = current.lookup(subject).map(|(group, _)| group.name());
+    // Log only the path. Query parameters and headers can carry sensitive data.
+    let method = request.method();
+    let path = request.uri().path();
+    tracing::debug!(group, "authenticated {subject}: {method} {path}");
     (
         StatusCode::SERVICE_UNAVAILABLE,
         [(header::CONTENT_TYPE, "application/json")],
@@ -142,63 +131,4 @@ async fn model_unavailable(
 }
 
 #[cfg(test)]
-mod tests {
-    use std::io::Write;
-    use std::sync::Mutex;
-
-    use axum::body::{self, Body};
-    use axum::http::Request;
-    use tower::ServiceExt;
-    use tracing::instrument::WithSubscriber;
-
-    use super::*;
-
-    #[derive(Clone, Default)]
-    struct Logs(Arc<Mutex<Vec<u8>>>);
-
-    impl Write for Logs {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.0.lock().expect("logs").write(bytes)
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    #[tokio::test]
-    async fn authenticated_request_logs_its_principal_and_gets_503() {
-        let logs = Logs::default();
-        let writer = logs.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::DEBUG)
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
-        let request = Request::get("/v1/models?key=hidden")
-            .extension(Principal::new("alice@EXAMPLE.TEST"))
-            .body(Body::empty())
-            .expect("request");
-
-        let response = router()
-            .oneshot(request)
-            .with_subscriber(subscriber)
-            .await
-            .expect("infallible");
-
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
-        let body = body::to_bytes(response.into_body(), 4096)
-            .await
-            .expect("body");
-        assert_eq!(body, UNAVAILABLE_BODY);
-        let logs = String::from_utf8(logs.0.lock().expect("logs").clone()).expect("UTF-8");
-        assert!(
-            logs.contains(
-                "Kerberos authentication succeeded for alice@EXAMPLE.TEST: GET /v1/models"
-            ),
-            "{logs}"
-        );
-        assert!(!logs.contains("hidden"), "{logs}");
-    }
-}
+mod tests;

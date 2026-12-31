@@ -16,6 +16,8 @@ axum = "0.8"
 axum-server = { version = "0.9", features = ["tls-rustls-ring"] }
 base64 = "0.22"
 clap = { version = "4", features = ["derive", "env"] }
+futures-util = { version = "0.3", default-features = false }
+http-body-util = "0.1"
 notify = "8"
 libgssapi = "0.11"
 ring = "0.17"

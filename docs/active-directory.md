@@ -35,7 +35,7 @@ policy model.
    principal mapping, so coordinate the command with the administrator who owns
    the account. `/pass '*'` prompts for the approved service password. Preserve
    the exact case of the principal in the keytab and TokenMeter configuration.
-   Run these commands for the dedicated service account. [Microsoft ktpass reference](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/ktpass) · [Set-ADUser reference](https://learn.microsoft.com/en-us/powershell/module/activedirectory/set-aduser)
+   Run these commands for the dedicated service account. [Microsoft ktpass reference](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/ktpass) � [Set-ADUser reference](https://learn.microsoft.com/en-us/powershell/module/activedirectory/set-aduser)
 
    ```powershell
    ktpass /princ HTTP/gateway.corp.example.com@CORP.EXAMPLE.COM `
@@ -82,10 +82,11 @@ policy model.
 
 3. Configure the AD realm in `/etc/krb5.conf`. To use another keytab or Kerberos
    config, set `KRB5_KTNAME` or `KRB5_CONFIG` in `/etc/sysconfig/tokenmeter`.
-4. Edit `/etc/tokenmeter/config.toml`. Set the listen address, the service
-   principal and the vLLM address and token. Leave `require_channel_binding` off
-   until both client builds are known to supply the binding. See the client
-   checks below.
+4. Edit `/etc/tokenmeter/config.toml`. Set the listen address, the certificate
+   and key in `[server.tls]`, and the vLLM address and token. Configure a
+   [Kerberos provider](authentication-providers.md) in `[[auth.providers]]` with
+   `type = "kerberos"` and the service principal. Leave `require_channel_binding`
+   off until both client builds are known to supply the binding.
 5. Create the group policy under `/etc/tokenmeter/groups`. Set each member's
    `name` to the full principal, such as `alice@CORP.EXAMPLE.COM`, including its
    realm and exact spelling.
@@ -137,7 +138,7 @@ Expect `503` while inference forwarding is under development, and this line in
 `journalctl -u tokenmeter` for Alice:
 
 ```text
-Kerberos authentication succeeded for alice@CORP.EXAMPLE.COM: GET /v1/models
+authenticated alice@CORP.EXAMPLE.COM: GET /v1/models
 ```
 
 Repeat for a second user, then run both clients concurrently and check that each
@@ -153,7 +154,7 @@ Negotiate clients can authenticate with Kerberos but don't attach that binding.
 Use the actual application builds to verify strict mode. For deployments whose
 policy permits unbound Kerberos on MIT Kerberos 1.19 or later, set
 `require_channel_binding = false` (the default). A supplied binding must still
-match, and all requests still require Kerberos over HTTPS. [MIT GSSAPI channel binding behavior](https://web.mit.edu/kerberos/krb5-latest/doc/appdev/gssapi.html#channel-binding-behavior-and-gss-c-channel-bound-flag)
+match. This single-provider deployment requires Kerberos over HTTPS. [MIT GSSAPI channel binding behavior](https://web.mit.edu/kerberos/krb5-latest/doc/appdev/gssapi.html#channel-binding-behavior-and-gss-c-channel-bound-flag)
 
 ## Operate and troubleshoot
 

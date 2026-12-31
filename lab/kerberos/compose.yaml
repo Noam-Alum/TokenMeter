@@ -1,0 +1,91 @@
+name: tokenmeter-auth-lab
+
+x-build: &build
+  context: ../..
+  dockerfile: lab/kerberos/Dockerfile
+
+x-runtime: &runtime
+  user: "10001:10001"
+  read_only: true
+  tmpfs:
+    - /tmp:mode=1777
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+services:
+  kdc:
+    build:
+      <<: *build
+      target: kdc
+    tmpfs:
+      - /var/lib/krb5kdc:mode=0700
+      - /tmp:mode=1777
+    volumes:
+      - gateway-keys:/run/gateway
+      - client-keys:/run/clients
+    healthcheck:
+      test: ["CMD-SHELL", "kinit -k -t /run/clients/alice.keytab -c FILE:/tmp/health.ccache alice@EXAMPLE.TEST && kdestroy -c FILE:/tmp/health.ccache"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+      start_period: 5s
+
+  gateway:
+    <<: *runtime
+    build:
+      <<: *build
+      target: gateway
+    depends_on:
+      kdc:
+        condition: service_healthy
+    networks:
+      default:
+        aliases: [gateway.tokenmeter.test]
+    environment:
+      KRB5_KTNAME: FILE:/run/gateway/gateway.keytab
+      TOKENMETER_LOG_LEVEL: debug
+    volumes:
+      - gateway-keys:/run/gateway:ro
+    healthcheck:
+      test: ["CMD-SHELL", "test \"$$(curl --silent --show-error --max-time 3 --cacert /run/gateway/server.crt --resolve gateway.tokenmeter.test:8443:127.0.0.1 --output /dev/null --write-out '%{http_code}' https://gateway.tokenmeter.test:8443/v1/models)\" = 401"]
+      interval: 4s
+      timeout: 5s
+      retries: 15
+
+  client:
+    <<: *runtime
+    profiles: [checks]
+    build:
+      <<: *build
+      target: client
+    depends_on:
+      gateway:
+        condition: service_healthy
+    volumes:
+      - client-keys:/run/clients:ro
+
+  # Runs the Rust test executable, including its private loopback listener.
+  # Only this short-lived test has both an initiator and an acceptor key.
+  mixed:
+    <<: *runtime
+    profiles: [checks]
+    build:
+      <<: *build
+      target: mixed
+    depends_on:
+      kdc:
+        condition: service_healthy
+    environment:
+      KRB5_KTNAME: FILE:/run/gateway/gateway.keytab
+      KRB5CCNAME: FILE:/tmp/alice.ccache
+    volumes:
+      - client-keys:/run/clients:ro
+      - gateway-keys:/run/gateway:ro
+
+networks:
+  default:
+    internal: true
+
+volumes:
+  gateway-keys:
+  client-keys:

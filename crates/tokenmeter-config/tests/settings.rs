@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use secrecy::ExposeSecret;
 use tempfile::TempDir;
-use tokenmeter_config::{Policy, Settings, SettingsError};
+use tokenmeter_config::{Policy, ProviderSettings, Settings, SettingsError};
 
 fn fixture_config() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/config.toml")
@@ -54,17 +54,82 @@ fn loads_fixture() {
 }
 
 #[test]
-fn kerberos_requires_tls_paths_and_resolves_them_against_config() {
+fn tls_paths_and_providers_are_independent() {
     let (_dir, path, result) = load_modified("[vllm]", "[vllm]");
-    let kerberos = result.expect("valid config").server.kerberos;
+    let settings = result.expect("valid config");
     let base = path.parent().unwrap();
-    assert_eq!(kerberos.certificate, base.join("tls/server.crt"));
-    assert_eq!(kerberos.private_key, base.join("tls/server.key"));
+    assert_eq!(settings.server.tls.certificate, base.join("tls/server.crt"));
+    assert_eq!(settings.server.tls.private_key, base.join("tls/server.key"));
+    let [ProviderSettings::Kerberos(kerberos)] = settings.auth.providers() else {
+        panic!("expected one Kerberos provider");
+    };
+    assert_eq!(
+        kerberos.service_principal.as_str(),
+        "HTTP/gateway.example.test@EXAMPLE.TEST"
+    );
+    assert!(!kerberos.require_channel_binding);
     assert_rejected("private_key = \"tls/server.key\"", "", "private_key");
     assert_rejected(
         "HTTP/gateway.example.test@EXAMPLE.TEST",
         " ",
+        "must not be empty",
+    );
+}
+
+#[test]
+fn rejects_invalid_or_ambiguous_authentication() {
+    let text = fixture_text();
+    let providers = &text[text.find("[[auth.providers]]").unwrap()..text.find("[vllm]").unwrap()];
+    assert_rejected(providers, "", "auth");
+    assert_rejected(providers, "[auth]\nproviders = []\n", "must not be empty");
+    assert_rejected(providers, &providers.repeat(2), "conflicting");
+    assert_rejected("type = \"kerberos\"", "type = \"unknown\"", "unknown");
+    assert_rejected(
+        providers,
+        "[[auth.providers]]\ntype = \"kerberos\"\n",
         "service_principal",
+    );
+    assert_rejected(
+        "type = \"kerberos\"",
+        "type = \"kerberos\"\nrequire_channel_binding = 1",
+        "boolean",
+    );
+    assert_rejected(
+        "type = \"kerberos\"",
+        "type = \"kerberos\"\ncertificate = \"misplaced\"",
+        "certificate",
+    );
+    assert_rejected("[server.tls]", "[server.kerberos]", "kerberos");
+}
+
+#[cfg(feature = "test-providers")]
+#[test]
+fn allows_distinct_schemes_in_configuration_order() {
+    let bearer = "[[auth.providers]]\ntype = \"test_bearer\"\n";
+    let (_dir, _path, result) = load_modified("[vllm]", &format!("{bearer}[vllm]"));
+    let settings = result.unwrap();
+    let schemes: Vec<_> = settings
+        .auth
+        .providers()
+        .iter()
+        .map(ProviderSettings::scheme)
+        .collect();
+    assert_eq!(schemes, ["Negotiate", "Bearer"]);
+    assert_rejected("[vllm]", &format!("{bearer}{bearer}[vllm]"), "conflicting");
+    assert_rejected(
+        "[vllm]",
+        &format!("{bearer}subject = \"x\"\n[vllm]"),
+        "subject",
+    );
+}
+
+#[cfg(not(feature = "test-providers"))]
+#[test]
+fn production_schema_excludes_test_bearer() {
+    assert_rejected(
+        "type = \"kerberos\"",
+        "type = \"test_bearer\"",
+        "test_bearer",
     );
 }
 
@@ -83,10 +148,15 @@ fn resolves_relative_groups_path_against_config_dir() {
 
 #[test]
 fn keeps_absolute_groups_path() {
+    let absolute = if cfg!(windows) {
+        "C:/etc/tokenmeter/groups/"
+    } else {
+        "/etc/tokenmeter/groups/"
+    };
     let (_dir, _path, result) =
-        load_modified("path = \"groups\"", "path = \"/etc/tokenmeter/groups/\"");
+        load_modified("path = \"groups\"", &format!("path = \"{absolute}\""));
     let settings = result.expect("valid");
-    assert_eq!(settings.groups.path, Path::new("/etc/tokenmeter/groups/"));
+    assert_eq!(settings.groups.path, Path::new(absolute));
 }
 
 #[test]

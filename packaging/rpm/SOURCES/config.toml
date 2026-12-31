@@ -4,12 +4,15 @@
 # Address and port the gateway listens on
 listen = "0.0.0.0:8000"
 
-# Required Kerberos over HTTPS. Place the keytab for service_principal at
-# /etc/tokenmeter/gateway.keytab, owned by root:tokenmeter with mode 0640.
-[server.kerberos]
-service_principal = "HTTP/gateway.company.local@COMPANY.LOCAL"
+[server.tls]
 certificate = "/etc/tokenmeter/tls/server.crt"
 private_key = "/etc/tokenmeter/tls/server.key"
+
+# Each enabled provider handles a different Authorization scheme.
+# Place the service keytab at /etc/tokenmeter/gateway.keytab (root:tokenmeter 0640).
+[[auth.providers]]
+type = "kerberos"
+service_principal = "HTTP/gateway.company.local@COMPANY.LOCAL"
 # Enable after verifying that the Windows and Linux clients supply TLS channel binding.
 # require_channel_binding = true
 

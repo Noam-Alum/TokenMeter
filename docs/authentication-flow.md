@@ -1,9 +1,8 @@
 # Authentication flow
 
-The Linux gateway requires Kerberos authentication over HTTPS for every request.
-The client application can run on either Windows or Linux. Both clients use the
-same authentication exchange; the difference is how they obtain the user's
-initial Kerberos credentials.
+The [authentication middleware](authentication-providers.md) verifies every
+HTTPS request. This guide covers the Kerberos provider. Windows and Linux
+clients use the same exchange after obtaining their initial Kerberos credentials.
 
 ## Components
 
@@ -106,9 +105,10 @@ sequenceDiagram
    certificate. A deployment can require every client to send this binding.
    The libraries complete any additional authentication exchange, including
    mutual authentication where configured.
-6. After authentication succeeds, the gateway obtains the authenticated principal,
-   such as `alice@COMPANY.LOCAL`.
-7. The gateway passes the authenticated principal to the protected route.
+6. After verification, the middleware removes client credentials and passes
+   an `AuthenticatedRequest` to the gateway. Its `identity.subject` is the full
+   principal, such as `alice@COMPANY.LOCAL`.
+7. The gateway looks up this subject in the active policy.
    Use the full principal as the member's YAML `name`. At the `debug` log level,
    each authenticated request is logged with its principal. The inference route
    returns `503` while forwarding is under development.
@@ -119,8 +119,9 @@ client-supplied username as proof of identity.
 
 ## Gateway prerequisites
 
-- Supply `[server.kerberos]` with the service principal, TLS certificate, and TLS
-  private key. TokenMeter exits before binding if Kerberos credentials or TLS
+- Configure the certificate and private key in `[server.tls]`. Set the service
+  principal in a `[[auth.providers]]` entry with `type = "kerberos"`.
+  TokenMeter exits before binding if Kerberos credentials or TLS
   configuration cannot be loaded. See the [AD deployment runbook](active-directory.md)
   for service provisioning, installation, and Windows/Linux checks.
 - Register the gateway's SPN on the AD account representing the service. Ensure

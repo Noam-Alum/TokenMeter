@@ -19,10 +19,9 @@ const LOG_ENV: &str = "TOKENMETER_LOG_LEVEL";
 /// Set by systemd for journal-connected services; cleared so tests always
 /// see plain-text output, even when the test runner itself runs under systemd.
 const JOURNAL_ENV: &str = "JOURNAL_STREAM";
-const KERBEROS_SECTION: &str = r#"[server.kerberos]
+const KERBEROS_SECTION: &str = r#"[[auth.providers]]
+type = "kerberos"
 service_principal = "HTTP/gateway.tokenmeter.test@TOKENMETER.TEST"
-certificate = "server.crt"
-private_key = "server.key"
 "#;
 
 /// Writes a valid config listening on `port`, with a one-group policy.
@@ -42,6 +41,10 @@ fn write_config(dir: &Path, port: u16) -> PathBuf {
         format!(
             r#"[server]
 listen = "127.0.0.1:{port}"
+
+[server.tls]
+certificate = "server.crt"
+private_key = "server.key"
 
 {KERBEROS_SECTION}
 [vllm]
@@ -87,7 +90,7 @@ fn missing_config_exits_with_config_status() {
 }
 
 #[test]
-fn missing_kerberos_section_exits_before_serving() {
+fn missing_auth_section_exits_before_serving() {
     let dir = tempfile::tempdir().expect("temp dir");
     let config = write_config(dir.path(), 1);
     let text = fs::read_to_string(&config)
@@ -96,7 +99,29 @@ fn missing_kerberos_section_exits_before_serving() {
     fs::write(&config, text).unwrap();
     let output = run(&config, &[]);
     assert_eq!(output.status.code(), Some(EXIT_CONFIG));
-    assert!(String::from_utf8_lossy(&output.stdout).contains("kerberos"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("auth"));
+}
+
+#[test]
+fn normal_binary_cannot_enable_test_bearer_even_with_dev_features() {
+    let dir = tempfile::tempdir().unwrap();
+    // Even a regression must terminate instead of leaving a running server.
+    let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let config = write_config(dir.path(), taken.local_addr().unwrap().port());
+    write_test_certificate(dir.path());
+    let text = fs::read_to_string(&config).unwrap().replace(
+        KERBEROS_SECTION,
+        "[[auth.providers]]\ntype = \"test_bearer\"\n",
+    );
+    fs::write(&config, text).unwrap();
+    let output = run(&config, &[]);
+    let logs = String::from_utf8_lossy(&output.stdout);
+    assert!(!output.status.success());
+    assert!(
+        logs.contains("unsupported authentication provider") || logs.contains("test_bearer"),
+        "{logs}"
+    );
+    assert!(!logs.contains("gateway listening"), "{logs}");
 }
 
 #[test]
@@ -107,17 +132,17 @@ fn missing_keytab_or_tls_credentials_stop_startup() {
     assert!(!output.status.success());
     let logs = String::from_utf8_lossy(&output.stdout);
     assert!(
-        logs.contains("cannot acquire Kerberos service credential"),
+        logs.contains("cannot load gateway TLS configuration"),
         "{logs}"
     );
     assert!(!logs.contains("gateway listening"), "{logs}");
 
-    write_test_keytab(dir.path());
+    write_test_certificate(dir.path());
     let output = run(&config, &[]);
     assert!(!output.status.success());
     let logs = String::from_utf8_lossy(&output.stdout);
     assert!(
-        logs.contains("cannot load gateway TLS configuration"),
+        logs.contains("cannot acquire Kerberos service credential"),
         "{logs}"
     );
     assert!(!logs.contains("gateway listening"), "{logs}");
@@ -149,6 +174,7 @@ fn requests_without_a_valid_kerberos_token_are_rejected() {
         Some("Basic YWJj"),
         Some("Negotiate !!!"),
         Some("Negotiate YWJj"),
+        Some("Bearer fixture-alice"),
     ] {
         let response = service.request(authorization).to_ascii_lowercase();
         assert!(response.starts_with("http/1.1 401"), "{response}");
@@ -162,10 +188,8 @@ fn requests_without_a_valid_kerberos_token_are_rejected() {
         logs.contains("Kerberos authentication rejected by GSSAPI"),
         "{logs}"
     );
-    assert!(
-        !logs.contains("Kerberos authentication succeeded"),
-        "{logs}"
-    );
+    assert!(!logs.contains("authenticated "), "{logs}");
+    assert!(!logs.contains("fixture-alice"), "{logs}");
 }
 
 #[test]
@@ -215,7 +239,7 @@ fn write_test_keytab(dir: &Path) -> PathBuf {
     file
 }
 
-/// Writes the self-signed certificate and key named in [`KERBEROS_SECTION`].
+/// Writes the self-signed certificate and key named in the TLS settings.
 fn write_test_certificate(dir: &Path) {
     let cert = include_bytes!("fixtures/kerberos/server.crt");
     let key = include_bytes!("fixtures/kerberos/test-private-key.pem");
@@ -301,7 +325,7 @@ impl Drop for Running {
 }
 
 const STARTUP_INFO: &str = "configuration loaded";
-const STARTUP_DEBUG: &str = "loading Kerberos credentials and TLS configuration";
+const STARTUP_DEBUG: &str = "loading TLS configuration and authentication providers";
 
 /// Starts the service and collects its startup logs.
 fn logs_for(args: &[&str], envs: &[(&str, &str)]) -> String {
@@ -407,8 +431,14 @@ fn invalid_policy_change_is_rejected_without_stopping() {
 }
 
 #[test]
-fn sighup_forces_a_reload() {
+fn sighup_reloads_only_the_policy() {
     let service = Running::start(&["--log-level", "debug"], &[]);
+    // Editing the provider list takes effect only on restart. The invalid
+    // configuration on disk must not disturb the live Kerberos listener.
+    let config = service.dir.path().join("config.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    let invalid = text.replace(KERBEROS_SECTION, "[auth]\nproviders = []\n");
+    fs::write(&config, invalid).unwrap();
     let status = Command::new("kill")
         .arg("-HUP")
         .arg(service.child.id().to_string())
@@ -416,7 +446,12 @@ fn sighup_forces_a_reload() {
         .expect("run kill");
     assert!(status.success());
     thread::sleep(Duration::from_secs(1));
-    service.assert_listening();
+    let response = service.request(None).to_ascii_lowercase();
+    assert!(response.starts_with("http/1.1 401"), "{response}");
+    assert!(
+        response.contains("www-authenticate: negotiate"),
+        "{response}"
+    );
     let logs = service.stop();
     assert!(logs.contains("unchanged after SIGHUP"), "{logs}");
 }

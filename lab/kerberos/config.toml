@@ -1,0 +1,24 @@
+[server]
+listen = "0.0.0.0:8443"
+
+[server.tls]
+certificate = "/run/gateway/server.crt"
+private_key = "/run/gateway/server.key"
+
+[[auth.providers]]
+type = "kerberos"
+service_principal = "HTTP/gateway.tokenmeter.test@EXAMPLE.TEST"
+require_channel_binding = true
+
+# The current inference handler returns 503 after successful authentication.
+[vllm]
+host = "http://unused.invalid:8000"
+token = "unused"
+
+[probe]
+prompt = "lab"
+max_tokens = 1
+measure_secs = 1
+
+[groups]
+path = "groups"

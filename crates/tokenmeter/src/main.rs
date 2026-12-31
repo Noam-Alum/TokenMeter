@@ -69,14 +69,9 @@ async fn run(settings: &Settings, policy: Arc<ActivePolicy>) -> io::Result<()> {
             "cannot watch {dir} for policy changes, reload with SIGHUP instead: {err}"
         ),
     }
-    reload_on_sighup(policy);
+    reload_on_sighup(Arc::clone(&policy));
 
-    gateway::serve(
-        settings.server.listen,
-        &settings.server.kerberos,
-        shutdown_signal(),
-    )
-    .await
+    gateway::serve(&settings.server, &settings.auth, policy, shutdown_signal()).await
 }
 
 fn config_error(err: &dyn std::error::Error) -> ExitCode {

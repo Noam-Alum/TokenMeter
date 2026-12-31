@@ -1,0 +1,93 @@
+<div id="tm-budget" class="tabular-nums">
+  <style>
+    #tm-budget{display:grid;gap:var(--font-size-base);container-type:inline-size}
+    #tm-budget .pair{display:flex;align-items:baseline;justify-content:space-between;gap:.5em;flex-wrap:wrap}
+    #tm-budget .barcell{width:45%}
+    #tm-budget .track{display:block;height:.74em;background:var(--muted);border-radius:3px;overflow:hidden}
+    #tm-budget .ink{display:block;height:100%;background:var(--viz-series-1);opacity:.42;border-radius:3px}
+    #tm-budget tr[aria-current=true] .ink{opacity:1}
+    #tm-budget tr[aria-current=true] td{font-weight:500}
+    #tm-budget .pick{display:inline-block;width:1.3em}
+    #tm-budget h2{padding-right:80px}
+    @container(max-width:460px){#tm-budget .barcell{width:25%}}
+    @media(prefers-reduced-motion:no-preference){#tm-budget .ink{transition:width .13s ease-out}}
+  </style>
+  <h2>Token budget per request</h2>
+  <div class="viz-controls">
+    <label class="form-label"><span class="pair">Active requests <output id="tm-mv">8</output></span>
+      <input class="form-range" id="tm-m" type="range" min="1" max="100" value="8">
+    </label>
+    <label class="form-label"><span class="pair">vLLM slots <output id="tm-sv">4</output></span>
+      <input class="form-range" id="tm-s" type="range" min="1" max="64" value="4">
+    </label>
+  </div>
+  <div class="viz-controls">
+    <label class="form-label"><span class="pair">Throughput per slot <output id="tm-rv">25 tokens/s</output></span>
+      <input class="form-range" id="tm-r" type="range" min="1" max="200" value="25">
+    </label>
+    <label class="form-label"><span class="pair">Time window <output id="tm-tv">1 s</output></span>
+      <input class="form-range" id="tm-t" type="range" min="0.5" max="30" step="0.5" value="1">
+    </label>
+  </div>
+  <div class="pair" aria-live="polite" aria-atomic="true">
+    <h2 id="tm-result"></h2><span class="text-muted" id="tm-detail"></span>
+  </div>
+  <table class="table table-sm" aria-label="Equal-share output budget by number of active requests">
+    <thead><tr><th>Requests</th><th class="text-end">Requests<br>per slot</th><th class="barcell" aria-label="Share of one slot's output"></th><th class="text-end">Tokens per<br>request</th></tr></thead>
+    <tbody id="tm-rows"></tbody>
+  </table>
+</div>
+<script>
+(()=>{
+  const root=document.getElementById('tm-budget');
+  const get=k=>root.querySelector('#tm-'+k);
+  const keys=['m','s','r','t'], names=['activeRequests','slots','tokensPerSecondPerSlot','windowSeconds'];
+  const defaults=[8,4,25,1], units=['','',' tokens/s',' s'];
+  const fmt=n=>n.toLocaleString('en-US',{maximumFractionDigits:3});
+  const rows = new Map();
+  function draw(){
+    const [m,s,r,t]=keys.map((k,i)=>{
+      const n=Number(get(k).value);
+      get(k+'v').textContent=fmt(n)+units[i];
+      return n;
+    });
+    const share=n=>Math.min(1,s/n);
+    const budget=n=>r*t*share(n);
+    get('result').textContent=fmt(budget(m))+(budget(m)===1?' token':' tokens')+' per request';
+    get('detail').textContent=fmt(m/s)+' requests/slot · '+Math.min(m,s)+' running · '+Math.max(0,m-s)+' queued';
+    const counts=Array.from(new Set([1,4,8,10,20,100,m])).sort((a,b)=>a-b);
+    for(const [n,row] of rows)if(!counts.includes(n)){row.remove();rows.delete(n)}
+    counts.forEach((n,i)=>{
+      let row=rows.get(n);
+      if(!row){
+        row=document.createElement('tr');
+        row.innerHTML='<td><span class="pick" aria-hidden="true"></span>'+n+'</td><td class="text-end"></td><td class="barcell"><span class="track"><span class="ink"></span></span></td><td class="text-end"></td>';
+        get('rows').insertBefore(row,get('rows').children[i]||null);
+        rows.set(n,row);
+      }
+      row.setAttribute('aria-current',String(m===n));
+      row.querySelector('.pick').textContent=n===m?'→':'';
+      row.cells[1].textContent=fmt(n/s);
+      row.querySelector('.ink').style.width=(100*share(n))+'%';
+      row.cells[3].textContent=fmt(budget(n));
+    });
+  }
+  function restore(state){
+    keys.forEach((k,i)=>{
+      const input=get(k),v=state?.modelContent?.[names[i]];
+      input.value=Number.isFinite(v)&&v>=+input.min&&v<=+input.max?v:defaults[i];
+    });
+    draw();
+  }
+  root.addEventListener('input',draw);
+  root.addEventListener('change',()=>{
+    const modelContent=Object.fromEntries(keys.map((k,i)=>[names[i],+get(k).value]));
+    window.openai?.setWidgetState?.({modelContent,privateContent:null})?.catch(()=>{});
+  });
+  window.addEventListener('openai:set_globals',e=>{
+    const g=e.detail?.globals;
+    if(g&&'widgetState' in g)restore(g.widgetState);
+  });
+  restore(window.openai?.widgetState);
+})();
+</script>

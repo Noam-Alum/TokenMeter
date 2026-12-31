@@ -1,0 +1,15 @@
+# Only the build inputs and the optional cargo vendor cache enter the build.
+**
+!Cargo.toml
+!Cargo.lock
+!crates/tokenmeter/Cargo.toml
+!crates/tokenmeter/src/**/*.rs
+!crates/tokenmeter/tests/mixed_auth.py
+!crates/tokenmeter-config/Cargo.toml
+!crates/tokenmeter-config/src/**/*.rs
+!target/tokenmeter-vendor/**
+!lab/kerberos/*.conf
+!lab/kerberos/config.toml
+!lab/kerberos/groups/cp/*.yaml
+!lab/kerberos/provision.sh
+!lab/kerberos/client.py
